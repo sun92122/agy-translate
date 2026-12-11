@@ -73,13 +73,16 @@ body {
 .dropzone.dragover { border-color: var(--primary); background: #eff6ff; }
 
 .form-grid { display: grid; grid-template-columns: 1fr; gap: 0.65rem; margin-bottom: 0.75rem; }
+.arxiv-row { display: flex; gap: 0.4rem; margin-bottom: 0.75rem; }
+.arxiv-row input { flex: 1; }
 label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
-select {
+select, input[type="text"] {
   padding: 0.45rem;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: #fff;
   color: var(--text);
+  font-size: 0.85rem;
 }
 
 .toggles { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.85rem; }

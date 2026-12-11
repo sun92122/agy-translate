@@ -1,5 +1,5 @@
 const state = {
-  selectedFile: null,
+  selectedFiles: [],
   activeJobId: null,
   eventSource: null,
   previewVariant: "bilingual",
@@ -182,38 +182,79 @@ function setupUpload() {
   const fileInput = el("file-input");
   const startBtn = el("start-btn");
 
-  const setFile = (file) => {
-    state.selectedFile = file;
-    el("dropzone-label").textContent = file ? `Selected: ${file.name}` : "Drop academic PDF here";
-    startBtn.disabled = !file;
+  const setFiles = (files) => {
+    state.selectedFiles = Array.from(files || []);
+    if (state.selectedFiles.length === 0) {
+      el("dropzone-label").textContent = "Drop PDF(s) here or click to browse";
+    } else if (state.selectedFiles.length === 1) {
+      el("dropzone-label").textContent = `Selected: ${state.selectedFiles[0].name}`;
+    } else {
+      el("dropzone-label").textContent = `Selected: ${state.selectedFiles.length} PDF files`;
+    }
+    startBtn.disabled = state.selectedFiles.length === 0;
   };
 
   dropzone.onclick = () => fileInput.click();
-  fileInput.onchange = () => setFile(fileInput.files[0] || null);
+  fileInput.onchange = () => setFiles(fileInput.files);
   dropzone.ondragover = (e) => { e.preventDefault(); dropzone.classList.add("dragover"); };
   dropzone.ondragleave = () => dropzone.classList.remove("dragover");
   dropzone.ondrop = (e) => {
     e.preventDefault();
     dropzone.classList.remove("dragover");
-    if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files.length) setFiles(e.dataTransfer.files);
   };
 
-  startBtn.onclick = async () => {
-    if (!state.selectedFile) return;
-    startBtn.disabled = true;
-    const form = new FormData();
-    form.append("file", state.selectedFile);
+  const appendCommonOptions = (form) => {
     form.append("target_lang", el("target-lang").value);
     form.append("output_mode", el("output-mode").value);
     form.append("translate_tables", String(el("translate-tables").checked));
+    form.append("translate_captions", String(el("translate-captions").checked));
     form.append("translate_references", String(el("translate-references").checked));
     form.append("force_translate", String(el("force-translate").checked));
+    const pagesVal = el("pages-input").value.trim();
+    if (pagesVal) form.append("pages", pagesVal);
     form.append("auto_start", "true");
+  };
 
-    const res = await fetch("/api/jobs", { method: "POST", body: form });
+  startBtn.onclick = async () => {
+    if (!state.selectedFiles.length) return;
+    startBtn.disabled = true;
+    const form = new FormData();
+    let endpoint = "/api/jobs";
+    if (state.selectedFiles.length === 1) {
+      form.append("file", state.selectedFiles[0]);
+    } else {
+      endpoint = "/api/jobs/batch";
+      for (const f of state.selectedFiles) {
+        form.append("files", f);
+      }
+    }
+    appendCommonOptions(form);
+
+    const res = await fetch(endpoint, { method: "POST", body: form });
     startBtn.disabled = false;
     if (!res.ok) {
       alert("Upload failed.");
+      return;
+    }
+    const payload = await res.json();
+    const firstDetail = payload.detail || (payload.jobs && payload.jobs[0] && payload.jobs[0].detail);
+    if (firstDetail) {
+      await selectJob(firstDetail.job.job_id);
+    }
+  };
+
+  el("arxiv-btn").onclick = async () => {
+    const arxivId = el("arxiv-input").value.trim();
+    if (!arxivId) return;
+    el("arxiv-btn").disabled = true;
+    const form = new FormData();
+    form.append("arxiv_id", arxivId);
+    appendCommonOptions(form);
+    const res = await fetch("/api/jobs/arxiv", { method: "POST", body: form });
+    el("arxiv-btn").disabled = false;
+    if (!res.ok) {
+      alert("arXiv fetch failed.");
       return;
     }
     const payload = await res.json();

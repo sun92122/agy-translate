@@ -24,6 +24,8 @@ from agy_translate.agy_runner import (
 from agy_translate.config import AppConfig
 from agy_translate.mcp_server.tools import TranslationService
 from agy_translate.models import JobDetailResponse, JobStatus, OutputMode
+from agy_translate.sdk_runner import RunnerProtocol
+from agy_translate.workflows.arxiv import download_arxiv_pdf, parse_arxiv_identifier
 
 _TERMINAL_STATUSES: set[JobStatus] = {"COMPLETED", "SKIPPED", "FAILED", "RATE_LIMITED"}
 
@@ -72,7 +74,7 @@ def _new_job_id() -> str:
 
 def create_app(
     config: AppConfig | None = None,
-    runner_factory: Callable[[], AgyRunner] | None = None,
+    runner_factory: Callable[[], RunnerProtocol] | None = None,
 ) -> FastAPI:
     """Create the local FastAPI application for agy-translate."""
     app_config = config or AppConfig()
@@ -84,78 +86,93 @@ def create_app(
     app = FastAPI(title="agy-translate Web UI", version=__version__)
     static_dir = Path(__file__).parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    batch_lock = asyncio.Lock()
 
-    async def _run_job_background(job_id: str, prompt: str) -> None:
-        runner = make_runner()
-        if not runner.is_agy_available():
-            msg = "Official `agy` CLI not found on PATH."
-            service.repo.update_job_status(job_id, "FAILED", error_message=msg)
-            await bus.publish(job_id, "error", {"job_id": job_id, "message": msg})
+    async def _run_job_background(job_id: str, prompt: str, *, use_lock: bool = False) -> None:
+        async def _execute() -> None:
+            runner = make_runner()
+            if not runner.is_agy_available():
+                msg = "Official `agy` CLI not found on PATH."
+                service.repo.update_job_status(job_id, "FAILED", error_message=msg)
+                await bus.publish(job_id, "error", {"job_id": job_id, "message": msg})
+                await bus.close_stream(job_id)
+                return
+
+            ensure_fn = getattr(runner, "ensure_mcp_registered", None)
+            if callable(ensure_fn):
+                ensure_fn()
+
+            service.repo.update_job_status(job_id, "IN_PROGRESS")
+            initial_detail = service.repo.get_job_detail(job_id)
+            if initial_detail is not None:
+                await bus.publish(job_id, "progress", initial_detail.model_dump(mode="json"))
+
+            async def _on_event(ev: StreamEvent) -> None:
+                await bus.publish(
+                    job_id,
+                    "step_update",
+                    {
+                        "job_id": job_id,
+                        "event_type": ev.event_type,
+                        "step": ev.step,
+                        "message": ev.message,
+                    },
+                )
+                snapshot = service.repo.get_job_detail(job_id)
+                if snapshot is not None:
+                    await bus.publish(job_id, "progress", snapshot.model_dump(mode="json"))
+
+            try:
+                result = await runner.run_async(prompt, on_event=_on_event, cwd=Path.cwd())
+            except Exception as exc:  # pragma: no cover - defensive guard
+                service.repo.update_job_status(job_id, "FAILED", error_message=str(exc))
+                await bus.publish(job_id, "error", {"job_id": job_id, "message": str(exc)})
+                await bus.close_stream(job_id)
+                return
+
+            current = service.repo.get_job(job_id)
+            if result.status == "completed":
+                if current is not None and current.status not in ("COMPLETED", "SKIPPED"):
+                    service.repo.update_job_status(job_id, "COMPLETED")
+                final_detail = service.repo.get_job_detail(job_id)
+                await bus.publish(
+                    job_id,
+                    "done",
+                    final_detail.model_dump(mode="json") if final_detail else {"job_id": job_id},
+                )
+            else:
+                mapped_status: JobStatus = (
+                    "RATE_LIMITED"
+                    if result.status in ("rate_limited", "quota_exhausted")
+                    else "FAILED"
+                )
+                service.repo.update_job_status(
+                    job_id,
+                    mapped_status,
+                    error_message=result.error_message,
+                )
+                await bus.publish(
+                    job_id,
+                    "error",
+                    {
+                        "job_id": job_id,
+                        "status": mapped_status,
+                        "message": result.error_message
+                        or f"agy exited with status {result.status}",
+                    },
+                )
             await bus.close_stream(job_id)
-            return
 
-        service.repo.update_job_status(job_id, "IN_PROGRESS")
-        initial_detail = service.repo.get_job_detail(job_id)
-        if initial_detail is not None:
-            await bus.publish(job_id, "progress", initial_detail.model_dump(mode="json"))
-
-        async def _on_event(ev: StreamEvent) -> None:
-            await bus.publish(
-                job_id,
-                "step_update",
-                {
-                    "job_id": job_id,
-                    "event_type": ev.event_type,
-                    "step": ev.step,
-                    "message": ev.message,
-                },
-            )
-            snapshot = service.repo.get_job_detail(job_id)
-            if snapshot is not None:
-                await bus.publish(job_id, "progress", snapshot.model_dump(mode="json"))
-
-        try:
-            result = await runner.run_async(prompt, on_event=_on_event, cwd=Path.cwd())
-        except Exception as exc:  # pragma: no cover - defensive guard
-            service.repo.update_job_status(job_id, "FAILED", error_message=str(exc))
-            await bus.publish(job_id, "error", {"job_id": job_id, "message": str(exc)})
-            await bus.close_stream(job_id)
-            return
-
-        current = service.repo.get_job(job_id)
-        if result.status == "completed":
-            if current is not None and current.status not in ("COMPLETED", "SKIPPED"):
-                service.repo.update_job_status(job_id, "COMPLETED")
-            final_detail = service.repo.get_job_detail(job_id)
-            await bus.publish(
-                job_id,
-                "done",
-                final_detail.model_dump(mode="json") if final_detail else {"job_id": job_id},
-            )
+        if use_lock:
+            async with batch_lock:
+                await _execute()
         else:
-            mapped_status: JobStatus = (
-                "RATE_LIMITED" if result.status in ("rate_limited", "quota_exhausted") else "FAILED"
-            )
-            service.repo.update_job_status(
-                job_id,
-                mapped_status,
-                error_message=result.error_message,
-            )
-            await bus.publish(
-                job_id,
-                "error",
-                {
-                    "job_id": job_id,
-                    "status": mapped_status,
-                    "message": result.error_message or f"agy exited with status {result.status}",
-                },
-            )
-        await bus.close_stream(job_id)
+            await _execute()
 
-    def _schedule_job(job_id: str, prompt: str) -> None:
+    def _schedule_job(job_id: str, prompt: str, *, use_lock: bool = False) -> None:
         if bus.is_running(job_id):
             return
-        task = asyncio.create_task(_run_job_background(job_id, prompt))
+        task = asyncio.create_task(_run_job_background(job_id, prompt, use_lock=use_lock))
         bus.register_task(job_id, task)
 
     @app.get("/", response_class=HTMLResponse)
@@ -189,6 +206,8 @@ def create_app(
         force_translate: Annotated[bool, Form()] = False,
         translate_references: Annotated[bool, Form()] = False,
         translate_tables: Annotated[bool, Form()] = True,
+        translate_captions: Annotated[bool, Form()] = True,
+        pages: Annotated[str | None, Form()] = None,
         auto_start: Annotated[bool, Form()] = True,
     ) -> dict[str, Any]:
         raw_name = Path(file.filename or "paper.pdf").name
@@ -204,6 +223,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
         dest_pdf.write_bytes(content)
 
+        clean_pages = pages.strip() if pages and pages.strip() else None
         try:
             inspect_res = service.inspect_pdf(
                 pdf_path=str(dest_pdf),
@@ -211,6 +231,8 @@ def create_app(
                 force_translate=force_translate,
                 translate_references=translate_references,
                 translate_tables=translate_tables,
+                translate_captions=translate_captions,
+                pages=clean_pages,
                 output_mode=output_mode,
                 job_id=job_id,
             )
@@ -227,6 +249,8 @@ def create_app(
                 force_translate=force_translate,
                 translate_references=translate_references,
                 translate_tables=translate_tables,
+                translate_captions=translate_captions,
+                pages=clean_pages,
                 job_id=job_id,
             )
             _schedule_job(job_id, prompt)
@@ -238,6 +262,133 @@ def create_app(
             "started": started,
             "detail": detail.model_dump(mode="json") if detail else None,
         }
+
+    @app.post("/api/jobs/arxiv")
+    async def create_arxiv_job(
+        arxiv_id: Annotated[str, Form()],
+        target_lang: Annotated[str, Form()] = "zh-TW",
+        output_mode: Annotated[OutputMode, Form()] = "bilingual",
+        force_translate: Annotated[bool, Form()] = False,
+        translate_references: Annotated[bool, Form()] = False,
+        translate_tables: Annotated[bool, Form()] = True,
+        translate_captions: Annotated[bool, Form()] = True,
+        pages: Annotated[str | None, Form()] = None,
+        auto_start: Annotated[bool, Form()] = True,
+    ) -> dict[str, Any]:
+        parsed_id = parse_arxiv_identifier(arxiv_id)
+        if parsed_id is None:
+            raise HTTPException(status_code=400, detail=f"Invalid arXiv ID or URL: {arxiv_id}")
+
+        job_id = _new_job_id()
+        job_dir = app_config.job_dir(job_id)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            dest_pdf = await asyncio.to_thread(download_arxiv_pdf, parsed_id, job_dir)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"arXiv download failed: {exc}") from exc
+
+        clean_pages = pages.strip() if pages and pages.strip() else None
+        inspect_res = service.inspect_pdf(
+            pdf_path=str(dest_pdf),
+            target_lang=target_lang,
+            force_translate=force_translate,
+            translate_references=translate_references,
+            translate_tables=translate_tables,
+            translate_captions=translate_captions,
+            pages=clean_pages,
+            output_mode=output_mode,
+            job_id=job_id,
+        )
+        started = False
+        if auto_start and inspect_res.needs_translation:
+            prompt = build_translation_prompt(
+                pdf_path=dest_pdf,
+                target_lang=target_lang,
+                output_mode=output_mode,
+                output_dir=job_dir / "output",
+                force_translate=force_translate,
+                translate_references=translate_references,
+                translate_tables=translate_tables,
+                translate_captions=translate_captions,
+                pages=clean_pages,
+                job_id=job_id,
+            )
+            _schedule_job(job_id, prompt)
+            started = True
+
+        detail = service.repo.get_job_detail(job_id)
+        return {
+            "inspection": inspect_res.model_dump(mode="json"),
+            "started": started,
+            "detail": detail.model_dump(mode="json") if detail else None,
+        }
+
+    @app.post("/api/jobs/batch")
+    async def create_batch_jobs(
+        files: Annotated[list[UploadFile], File()],
+        target_lang: Annotated[str, Form()] = "zh-TW",
+        output_mode: Annotated[OutputMode, Form()] = "bilingual",
+        force_translate: Annotated[bool, Form()] = False,
+        translate_references: Annotated[bool, Form()] = False,
+        translate_tables: Annotated[bool, Form()] = True,
+        translate_captions: Annotated[bool, Form()] = True,
+        pages: Annotated[str | None, Form()] = None,
+        auto_start: Annotated[bool, Form()] = True,
+    ) -> dict[str, Any]:
+        if not files:
+            raise HTTPException(status_code=400, detail="No PDF files uploaded.")
+
+        clean_pages = pages.strip() if pages and pages.strip() else None
+        created: list[dict[str, Any]] = []
+        for file in files:
+            raw_name = Path(file.filename or "paper.pdf").name
+            if not raw_name.lower().endswith(".pdf"):
+                continue
+            content = await file.read()
+            if not content:
+                continue
+            job_id = _new_job_id()
+            job_dir = app_config.job_dir(job_id)
+            job_dir.mkdir(parents=True, exist_ok=True)
+            dest_pdf = job_dir / raw_name
+            dest_pdf.write_bytes(content)
+
+            inspect_res = service.inspect_pdf(
+                pdf_path=str(dest_pdf),
+                target_lang=target_lang,
+                force_translate=force_translate,
+                translate_references=translate_references,
+                translate_tables=translate_tables,
+                translate_captions=translate_captions,
+                pages=clean_pages,
+                output_mode=output_mode,
+                job_id=job_id,
+            )
+            started = False
+            if auto_start and inspect_res.needs_translation:
+                prompt = build_translation_prompt(
+                    pdf_path=dest_pdf,
+                    target_lang=target_lang,
+                    output_mode=output_mode,
+                    output_dir=job_dir / "output",
+                    force_translate=force_translate,
+                    translate_references=translate_references,
+                    translate_tables=translate_tables,
+                    translate_captions=translate_captions,
+                    pages=clean_pages,
+                    job_id=job_id,
+                )
+                _schedule_job(job_id, prompt, use_lock=True)
+                started = True
+            detail = service.repo.get_job_detail(job_id)
+            created.append(
+                {
+                    "inspection": inspect_res.model_dump(mode="json"),
+                    "started": started,
+                    "detail": detail.model_dump(mode="json") if detail else None,
+                }
+            )
+        return {"jobs": created}
 
     @app.get("/api/jobs/{job_id}")
     async def get_job(job_id: str) -> JobDetailResponse:
@@ -270,6 +421,8 @@ def create_app(
                 force_translate=detail.job.force_translate,
                 translate_references=detail.job.translate_references,
                 translate_tables=detail.job.translate_tables,
+                translate_captions=detail.job.translate_captions,
+                pages=detail.job.pages,
                 job_id=job_id,
             )
         _schedule_job(job_id, prompt)
