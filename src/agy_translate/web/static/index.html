@@ -21,26 +21,26 @@
         </div>
         <div class="brand-text">
           <h1>agy-translate</h1>
-          <span class="brand-tag">Hybrid Academic PDF Studio</span>
+          <span class="brand-tag" data-i18n="brandTag">Hybrid Academic PDF Studio</span>
         </div>
       </div>
 
       <div class="topbar-status">
         <span id="health-agy-badge" class="sys-pill muted" title="Official Antigravity CLI status">
           <span class="dot" aria-hidden="true"></span>
-          <span id="health-agy-text">Checking agy...</span>
+          <span id="health-agy-text" data-i18n="checkingAgy">Checking agy...</span>
         </span>
 
         <span id="health-mcp-badge" class="sys-pill muted" title="Local MCP server registration">
           <span class="dot" aria-hidden="true"></span>
-          <span id="health-mcp-text">MCP: Checking...</span>
+          <span id="health-mcp-text" data-i18n="mcpChecking">MCP: Checking...</span>
         </span>
 
         <button id="register-mcp-btn" class="btn btn-xs btn-secondary hidden" type="button">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 5v14" /><path d="M5 12h14" />
           </svg>
-          Register MCP
+          <span data-i18n="registerMcp">Register MCP</span>
         </button>
 
         <span id="active-jobs-badge" class="sys-pill running hidden" role="status" aria-live="polite">
@@ -48,7 +48,15 @@
           <span id="active-jobs-text">0 running</span>
         </span>
 
-        <button id="theme-toggle-btn" class="icon-btn" type="button" aria-label="Toggle color theme" title="Toggle Light / Dark theme">
+        <select id="ui-lang-select" class="lang-select" data-i18n-aria="langSelectAria" data-i18n-title="langSelectTitle" aria-label="Interface language" title="Select Web UI language">
+          <option value="en">English</option>
+          <option value="zh-TW">繁體中文</option>
+          <option value="zh-CN">简体中文</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+        </select>
+
+        <button id="theme-toggle-btn" class="icon-btn" type="button" data-i18n-aria="themeToggleAria" data-i18n-title="themeToggleTitle" aria-label="Toggle color theme" title="Toggle Light / Dark theme">
           <svg id="theme-icon-sun" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4" />
             <path d="M12 2v2" /><path d="M12 20v2" />
@@ -68,8 +76,8 @@
       <aside class="sidebar" id="sidebar">
         <section class="panel composer-panel" aria-label="New Translation Job">
           <div class="panel-header">
-            <h2>New Translation</h2>
-            <span class="panel-hint">LaTeX &amp; layout preserved</span>
+            <h2 data-i18n="newTranslation">New Translation</h2>
+            <span class="panel-hint" data-i18n="composerHint">LaTeX &amp; layout preserved</span>
           </div>
 
           <!-- Source Type Segmented Tabs -->
@@ -81,6 +89,7 @@
               class="seg-btn active"
               aria-selected="true"
               data-source-tab="file"
+              data-i18n="tabLocalPdfs"
             >
               Local PDF(s)
             </button>
@@ -91,6 +100,7 @@
               class="seg-btn"
               aria-selected="false"
               data-source-tab="arxiv"
+              data-i18n="tabArxiv"
             >
               arXiv ID / URL
             </button>
@@ -104,6 +114,7 @@
                 class="dropzone"
                 tabindex="0"
                 role="button"
+                data-i18n-aria="dropzoneAria"
                 aria-label="Select or drop academic PDF files"
               >
                 <input type="file" id="pdf-input" name="file" accept=".pdf" multiple hidden />
@@ -112,8 +123,8 @@
                   <polyline points="17 8 12 3 7 8" />
                   <line x1="12" x2="12" y1="3" y2="15" />
                 </svg>
-                <p class="dropzone-title">Drop PDF(s) or click to browse</p>
-                <p class="dropzone-sub">Single paper or multi-PDF queue</p>
+                <p class="dropzone-title" data-i18n="dropzoneTitle">Drop PDF(s) or click to browse</p>
+                <p class="dropzone-sub" data-i18n="dropzoneSub">Single paper or multi-PDF queue</p>
               </div>
 
               <ul id="queued-files-list" class="file-queue hidden" aria-label="Selected PDF files"></ul>
@@ -122,11 +133,12 @@
             <!-- arXiv Input Pane -->
             <div id="source-pane-arxiv" class="hidden">
               <div class="field-group">
-                <label for="arxiv-id">arXiv Identifier or URL</label>
+                <label for="arxiv-id" data-i18n="arxivLabel">arXiv Identifier or URL</label>
                 <input
                   type="text"
                   id="arxiv-id"
                   name="arxiv_id"
+                  data-i18n-placeholder="arxivPlaceholder"
                   placeholder="e.g. 2401.12345 or https://arxiv.org/abs/..."
                   autocomplete="off"
                 />
@@ -136,7 +148,7 @@
             <!-- Primary Options -->
             <div class="field-grid">
               <div class="field-group">
-                <label for="target-lang">Target Language</label>
+                <label for="target-lang" data-i18n="targetLangLabel">Target Language</label>
                 <select id="target-lang" name="target_lang">
                   <option value="zh-TW" selected>Traditional Chinese (zh-TW)</option>
                   <option value="zh-CN">Simplified Chinese (zh-CN)</option>
@@ -150,11 +162,11 @@
               </div>
 
               <div class="field-group">
-                <label for="output-mode">Output Mode</label>
+                <label for="output-mode" data-i18n="outputModeLabel">Output Mode</label>
                 <select id="output-mode" name="output_mode">
-                  <option value="bilingual" selected>Bilingual (Mono + 2-Up)</option>
-                  <option value="mono">Monolingual Only</option>
-                  <option value="both">Separate Both PDFs</option>
+                  <option value="bilingual" selected data-i18n="modeBilingual">Bilingual (Mono + 2-Up)</option>
+                  <option value="mono" data-i18n="modeMono">Monolingual Only</option>
+                  <option value="both" data-i18n="modeBoth">Separate Both PDFs</option>
                 </select>
               </div>
             </div>
@@ -162,7 +174,7 @@
             <!-- Collapsible Advanced Settings -->
             <details class="advanced-details" id="advanced-details">
               <summary>
-                <span>Advanced Settings</span>
+                <span data-i18n="advancedSettings">Advanced Settings</span>
                 <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="6 9 12 15 18 9" />
                 </svg>
@@ -171,12 +183,13 @@
               <div class="advanced-body">
                 <div class="field-grid">
                   <div class="field-group">
-                    <label for="model-input">Model Override</label>
+                    <label for="model-input" data-i18n="modelLabel">Model Override</label>
                     <input
                       type="text"
                       id="model-input"
                       name="model"
                       list="model-presets"
+                      data-i18n-placeholder="modelPlaceholder"
                       placeholder="agy default"
                       autocomplete="off"
                     />
@@ -190,22 +203,23 @@
                   </div>
 
                   <div class="field-group">
-                    <label for="effort-select">Reasoning Effort</label>
+                    <label for="effort-select" data-i18n="effortLabel">Reasoning Effort</label>
                     <select id="effort-select" name="effort">
-                      <option value="">Default</option>
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
+                      <option value="" data-i18n="effortDefault">Default</option>
+                      <option value="low" data-i18n="effortLow">Low</option>
+                      <option value="medium" data-i18n="effortMedium">Medium</option>
+                      <option value="high" data-i18n="effortHigh">High</option>
                     </select>
                   </div>
                 </div>
 
                 <div class="field-group">
-                  <label for="pages-input">Page Range (optional)</label>
+                  <label for="pages-input" data-i18n="pagesLabel">Page Range (optional)</label>
                   <input
                     type="text"
                     id="pages-input"
                     name="pages"
+                    data-i18n-placeholder="pagesPlaceholder"
                     placeholder="e.g. 1-3 or 1,4-6 (blank = all)"
                     autocomplete="off"
                   />
@@ -214,19 +228,19 @@
                 <div class="checks-grid">
                   <label class="checkbox-row">
                     <input type="checkbox" id="translate-tables" name="translate_tables" checked />
-                    <span>Translate Tables</span>
+                    <span data-i18n="optTables">Translate Tables</span>
                   </label>
                   <label class="checkbox-row">
                     <input type="checkbox" id="translate-captions" name="translate_captions" checked />
-                    <span>Translate Captions</span>
+                    <span data-i18n="optCaptions">Translate Captions</span>
                   </label>
                   <label class="checkbox-row">
                     <input type="checkbox" id="translate-references" name="translate_references" />
-                    <span>References</span>
+                    <span data-i18n="optReferences">References</span>
                   </label>
                   <label class="checkbox-row">
                     <input type="checkbox" id="force-translate" name="force_translate" />
-                    <span>Force Re-translate</span>
+                    <span data-i18n="optForce">Force Re-translate</span>
                   </label>
                 </div>
               </div>
@@ -238,14 +252,14 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polygon points="6 3 20 12 6 21 6 3" />
                 </svg>
-                Translate
+                <span data-i18n="btnTranslate">Translate</span>
               </button>
-              <button type="button" id="inspect-only-btn" class="btn btn-secondary" title="Pre-flight inspect without spending quota">
+              <button type="button" id="inspect-only-btn" class="btn btn-secondary" data-i18n-title="btnInspectOnlyTitle" title="Pre-flight inspect without spending quota">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="11" cy="11" r="8" />
                   <path d="m21 21-4.3-4.3" />
                 </svg>
-                Inspect Only
+                <span data-i18n="btnInspectOnly">Inspect Only</span>
               </button>
             </div>
           </form>
@@ -256,8 +270,8 @@
         <!-- Recent Jobs Panel -->
         <section class="panel jobs-panel" aria-label="Recent Jobs">
           <div class="panel-header">
-            <h2>Recent Jobs</h2>
-            <button id="refresh-jobs-btn" class="icon-btn-sm" type="button" aria-label="Refresh job history" title="Refresh jobs">
+            <h2 data-i18n="recentJobs">Recent Jobs</h2>
+            <button id="refresh-jobs-btn" class="icon-btn-sm" type="button" data-i18n-aria="refreshJobsAria" data-i18n-title="refreshJobsAria" aria-label="Refresh job history" title="Refresh jobs">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                 <polyline points="21 3 21 9 15 9" />
@@ -270,13 +284,13 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
               </svg>
-              <input type="search" id="jobs-search-input" placeholder="Filter jobs..." aria-label="Search recent jobs" />
+              <input type="search" id="jobs-search-input" data-i18n-placeholder="searchJobsPlaceholder" data-i18n-aria="searchJobsAria" placeholder="Filter jobs..." aria-label="Search recent jobs" />
             </div>
             <div class="filter-chips" id="jobs-filter-chips" role="group" aria-label="Filter jobs by status">
-              <button type="button" class="chip active" data-job-filter="all">All</button>
-              <button type="button" class="chip" data-job-filter="running">Running</button>
-              <button type="button" class="chip" data-job-filter="done">Done</button>
-              <button type="button" class="chip" data-job-filter="issues">Issues</button>
+              <button type="button" class="chip active" data-job-filter="all" data-i18n="filterAll">All</button>
+              <button type="button" class="chip" data-job-filter="running" data-i18n="filterRunning">Running</button>
+              <button type="button" class="chip" data-job-filter="done" data-i18n="filterDone">Done</button>
+              <button type="button" class="chip" data-job-filter="issues" data-i18n="filterIssues">Issues</button>
             </div>
           </div>
 
@@ -296,14 +310,14 @@
                 <path d="M9 15h6" /><path d="M12 12v6" />
               </svg>
             </div>
-            <h2>Academic PDF Translation Workspace</h2>
-            <p>
+            <h2 data-i18n="emptyTitle">Academic PDF Translation Workspace</h2>
+            <p data-i18n="emptyBody">
               Upload a local PDF, fetch from arXiv, or select a previous run from the sidebar to monitor
-              live <code>agy</code> MCP execution, inspect masked formulas, and compare bilingual PDFs.
+              live agy MCP execution, inspect masked formulas, and compare bilingual PDFs.
             </p>
             <div class="empty-tips">
-              <span class="tip-pill"><strong>Inspect Only</strong> validates language &amp; layout with zero quota</span>
-              <span class="tip-pill"><strong>Bilingual 2-Up</strong> keeps original &amp; translated pages side by side</span>
+              <span class="tip-pill"><strong data-i18n="emptyTipInspectTitle">Inspect Only</strong> · <span data-i18n="emptyTipInspectDesc">validates language &amp; layout with zero quota</span></span>
+              <span class="tip-pill"><strong data-i18n="emptyTipBilingualTitle">Bilingual 2-Up</strong> · <span data-i18n="emptyTipBilingualDesc">keeps original &amp; translated pages side by side</span></span>
             </div>
           </div>
         </section>
@@ -328,30 +342,30 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polygon points="6 3 20 12 6 21 6 3" />
                 </svg>
-                <span id="resume-btn-label">Start / Resume</span>
+                <span id="resume-btn-label" data-i18n="btnResume">Start / Resume</span>
               </button>
               <button id="cancel-btn" class="btn btn-danger hidden" type="button">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="6" y="6" width="12" height="12" rx="1" />
                 </svg>
-                Cancel Run
+                <span data-i18n="btnCancelRun">Cancel Run</span>
               </button>
-              <button id="theater-btn" class="btn btn-secondary" type="button" aria-pressed="false" title="Toggle wide Theater Mode">
+              <button id="theater-btn" class="btn btn-secondary" type="button" aria-pressed="false">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polyline points="15 3 21 3 21 9" />
                   <polyline points="9 21 3 21 3 15" />
                   <line x1="21" x2="14" y1="3" y2="10" />
                   <line x1="3" x2="10" y1="21" y2="14" />
                 </svg>
-                <span id="theater-btn-label">Theater Mode</span>
+                <span id="theater-btn-label" data-i18n="btnTheater">Theater Mode</span>
               </button>
-              <button id="delete-current-btn" class="btn btn-ghost-danger" type="button" title="Delete this job">
+              <button id="delete-current-btn" class="btn btn-ghost-danger" type="button">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M3 6h18" />
                   <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
                   <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                 </svg>
-                Delete
+                <span data-i18n="btnDelete">Delete</span>
               </button>
             </div>
           </section>
@@ -365,29 +379,29 @@
               <li class="step-item" data-stage="inspect">
                 <span class="step-index">1</span>
                 <div class="step-copy">
-                  <span class="step-name">Inspect PDF</span>
-                  <span class="step-meta" id="step-meta-inspect">Language &amp; layout gate</span>
+                  <span class="step-name" data-i18n="step1Title">Inspect PDF</span>
+                  <span class="step-meta" id="step-meta-inspect" data-i18n="step1MetaDefault">Language &amp; layout gate</span>
                 </div>
               </li>
               <li class="step-item" data-stage="extract">
                 <span class="step-index">2</span>
                 <div class="step-copy">
-                  <span class="step-name">Extract IR &amp; Outline</span>
-                  <span class="step-meta" id="step-meta-extract">Sections &amp; {vN} masking</span>
+                  <span class="step-name" data-i18n="step2Title">Extract IR &amp; Outline</span>
+                  <span class="step-meta" id="step-meta-extract" data-i18n="step2MetaDefault">Sections &amp; {vN} masking</span>
                 </div>
               </li>
               <li class="step-item" data-stage="translate">
                 <span class="step-index">3</span>
                 <div class="step-copy">
-                  <span class="step-name">Translate Sections</span>
-                  <span class="step-meta" id="step-meta-translate">Glossary &amp; section batches</span>
+                  <span class="step-name" data-i18n="step3Title">Translate Sections</span>
+                  <span class="step-meta" id="step-meta-translate" data-i18n="step3MetaDefault">Glossary &amp; section batches</span>
                 </div>
               </li>
               <li class="step-item" data-stage="render">
                 <span class="step-index">4</span>
                 <div class="step-copy">
-                  <span class="step-name">Render PDF</span>
-                  <span class="step-meta" id="step-meta-render">Adaptive layout assembly</span>
+                  <span class="step-name" data-i18n="step4Title">Render PDF</span>
+                  <span class="step-meta" id="step-meta-render" data-i18n="step4MetaDefault">Adaptive layout assembly</span>
                 </div>
               </li>
             </ol>
@@ -396,29 +410,29 @@
           <!-- Telemetry KPI Strip -->
           <section class="kpi-strip" aria-label="Job telemetry metrics">
             <div class="kpi-card">
-              <span class="kpi-label">Pages &amp; Engine</span>
+              <span class="kpi-label" data-i18n="kpiPagesEngine">Pages &amp; Engine</span>
               <strong class="kpi-value tabular" id="kpi-pages">-</strong>
               <span class="kpi-sub" id="kpi-engine">-</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Language Pair</span>
+              <span class="kpi-label" data-i18n="kpiLangPair">Language Pair</span>
               <strong class="kpi-value tabular" id="kpi-lang">-</strong>
               <span class="kpi-sub" id="kpi-ratio">-</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Sections &amp; Chunks</span>
+              <span class="kpi-label" data-i18n="kpiSectionsChunks">Sections &amp; Chunks</span>
               <strong class="kpi-value tabular" id="kpi-progress">0 / 0</strong>
               <div class="mini-progress-track">
                 <div class="mini-progress-fill" id="kpi-progress-bar"></div>
               </div>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Elapsed / Duration</span>
+              <span class="kpi-label" data-i18n="kpiDuration">Elapsed / Duration</span>
               <strong class="kpi-value tabular" id="kpi-duration">00:00</strong>
               <span class="kpi-sub" id="kpi-tool-calls">0 MCP calls</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">agy Token Usage</span>
+              <span class="kpi-label" data-i18n="kpiTokenUsage">agy Token Usage</span>
               <strong class="kpi-value tabular" id="kpi-tokens">0</strong>
               <span class="kpi-sub tabular" id="kpi-tokens-breakdown">In 0 · Out 0 · Think 0</span>
             </div>
@@ -440,7 +454,7 @@
                   <polyline points="4 17 10 11 4 5" />
                   <line x1="12" x2="20" y1="19" y2="19" />
                 </svg>
-                agy Live Console &amp; Logs
+                <span data-i18n="wsTabConsole">agy Live Console &amp; Logs</span>
                 <span class="tab-count tabular" id="tab-count-logs">0</span>
               </button>
               <button
@@ -460,7 +474,7 @@
                   <line x1="3" x2="3.01" y1="12" y2="12" />
                   <line x1="3" x2="3.01" y1="18" y2="18" />
                 </svg>
-                Sections &amp; Glossary
+                <span data-i18n="wsTabSections">Sections &amp; Glossary</span>
                 <span class="tab-count tabular" id="tab-count-sections">0</span>
               </button>
               <button
@@ -476,7 +490,7 @@
                   <rect x="3" y="3" width="18" height="18" rx="2" />
                   <line x1="12" x2="12" y1="3" y2="21" />
                 </svg>
-                PDF Preview &amp; Comparison
+                <span data-i18n="wsTabPdf">PDF Preview &amp; Comparison</span>
               </button>
             </div>
 
@@ -485,7 +499,7 @@
               <div id="agent-stream-card" class="agent-stream-card hidden">
                 <div class="agent-stream-header">
                   <span class="pulse-dot" aria-hidden="true"></span>
-                  <strong>agy Live Response</strong>
+                  <strong data-i18n="agyLiveResponse">agy Live Response</strong>
                   <span class="mono-tag" id="agent-stream-step"></span>
                 </div>
                 <pre id="agent-stream-text" class="agent-stream-text"></pre>
@@ -493,11 +507,11 @@
 
               <div class="console-toolbar">
                 <div class="filter-chips" id="log-filter-chips" role="group" aria-label="Filter log categories">
-                  <button type="button" class="chip active" data-log-cat="all">All</button>
-                  <button type="button" class="chip" data-log-cat="tool">MCP Tools</button>
-                  <button type="button" class="chip" data-log-cat="agent">Agent Output</button>
-                  <button type="button" class="chip" data-log-cat="error">Errors</button>
-                  <button type="button" class="chip" data-log-cat="stderr">stderr</button>
+                  <button type="button" class="chip active" data-log-cat="all" data-i18n="catAll">All</button>
+                  <button type="button" class="chip" data-log-cat="tool" data-i18n="catTools">MCP Tools</button>
+                  <button type="button" class="chip" data-log-cat="agent" data-i18n="catAgent">Agent Output</button>
+                  <button type="button" class="chip" data-log-cat="error" data-i18n="catErrors">Errors</button>
+                  <button type="button" class="chip" data-log-cat="stderr" data-i18n="catStderr">stderr</button>
                 </div>
 
                 <div class="console-controls">
@@ -505,19 +519,19 @@
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
                     </svg>
-                    <input type="search" id="logs-search-input" placeholder="Search logs..." aria-label="Search agy logs" />
+                    <input type="search" id="logs-search-input" data-i18n-placeholder="searchLogsPlaceholder" placeholder="Search logs..." aria-label="Search agy logs" />
                   </div>
                   <label class="checkbox-inline">
                     <input type="checkbox" id="logs-autoscroll" checked />
-                    <span>Auto-scroll</span>
+                    <span data-i18n="autoScroll">Auto-scroll</span>
                   </label>
-                  <button type="button" id="copy-logs-btn" class="btn btn-xs btn-secondary">Copy</button>
-                  <a id="download-logs-link" class="btn btn-xs btn-secondary" href="#" download>Download .jsonl</a>
+                  <button type="button" id="copy-logs-btn" class="btn btn-xs btn-secondary" data-i18n="btnCopy">Copy</button>
+                  <a id="download-logs-link" class="btn btn-xs btn-secondary" href="#" download data-i18n="btnDownloadJsonl">Download .jsonl</a>
                 </div>
               </div>
 
               <div id="logs-container" class="logs-console" role="log" aria-live="polite">
-                <div class="logs-empty">No agy execution logs recorded for this job yet.</div>
+                <div class="logs-empty" data-i18n="logsEmpty">No agy execution logs recorded for this job yet.</div>
               </div>
             </div>
 
@@ -526,17 +540,17 @@
               <div class="sections-split">
                 <div class="sections-list-pane">
                   <div class="subpanel-header">
-                    <h3>Document Outline</h3>
-                    <span class="panel-hint">Click a section to inspect masked chunks</span>
+                    <h3 data-i18n="docOutline">Document Outline</h3>
+                    <span class="panel-hint" data-i18n="outlineHint">Click a section to inspect masked chunks</span>
                   </div>
                   <div class="table-wrap">
                     <table class="data-table">
                       <thead>
                         <tr>
-                          <th>Section</th>
-                          <th>Lang</th>
-                          <th>Chunks</th>
-                          <th>Status</th>
+                          <th data-i18n="thSection">Section</th>
+                          <th data-i18n="thLang">Lang</th>
+                          <th data-i18n="thChunks">Chunks</th>
+                          <th data-i18n="thStatus">Status</th>
                         </tr>
                       </thead>
                       <tbody id="sections-tbody"></tbody>
@@ -546,12 +560,12 @@
 
                 <div class="chunk-inspector-pane">
                   <div class="subpanel-header">
-                    <h3 id="inspector-title">Section Chunk Inspector</h3>
+                    <h3 id="inspector-title" data-i18n="chunkInspectorTitle">Section Chunk Inspector</h3>
                     <span class="mono-tag hidden" id="inspector-section-badge"></span>
                   </div>
                   <div id="chunk-inspector-body" class="chunk-inspector-body">
-                    <div class="inspector-placeholder">
-                      Select any section from the outline to compare <code>{vN}</code>-masked source text against saved translations.
+                    <div class="inspector-placeholder" data-i18n="inspectorPlaceholder">
+                      Select any section from the outline to compare {vN}-masked source text against saved translations.
                     </div>
                   </div>
                 </div>
@@ -560,12 +574,12 @@
               <div class="glossary-section">
                 <div class="subpanel-header">
                   <div class="glossary-title-row">
-                    <h3>Domain Glossary</h3>
+                    <h3 data-i18n="glossaryTitle">Domain Glossary</h3>
                     <span class="tab-count tabular" id="glossary-count-badge">0</span>
                   </div>
                   <div class="glossary-actions">
-                    <input type="search" id="glossary-search-input" class="input-compact" placeholder="Filter terms..." aria-label="Filter glossary terms" />
-                    <button type="button" id="copy-glossary-btn" class="btn btn-xs btn-secondary">Copy JSON</button>
+                    <input type="search" id="glossary-search-input" class="input-compact" data-i18n-placeholder="filterTermsPlaceholder" placeholder="Filter terms..." aria-label="Filter glossary terms" />
+                    <button type="button" id="copy-glossary-btn" class="btn btn-xs btn-secondary" data-i18n="btnCopyJson">Copy JSON</button>
                   </div>
                 </div>
                 <div id="glossary-table-wrap" class="glossary-grid"></div>
@@ -576,29 +590,52 @@
             <div id="ws-panel-pdf" class="ws-panel hidden" role="tabpanel" aria-labelledby="ws-tab-pdf">
               <div class="preview-toolbar">
                 <div class="segmented-control compact" id="pdf-mode-tabs" role="group" aria-label="PDF preview layout">
-                  <button type="button" class="seg-btn active" data-pdf-view="dual">Dual-Pane (Original | Translated)</button>
-                  <button type="button" class="seg-btn" data-pdf-view="bilingual">Bilingual 2-Up Full</button>
-                  <button type="button" class="seg-btn" data-pdf-view="mono">Monolingual Full</button>
-                  <button type="button" class="seg-btn" data-pdf-view="original">Original Full</button>
+                  <button type="button" class="seg-btn active" data-pdf-view="dual" data-i18n="pdfViewDual">Dual-Pane (Original | Translated)</button>
+                  <button type="button" class="seg-btn" data-pdf-view="bilingual" data-i18n="pdfViewBilingual">Bilingual 2-Up Full</button>
+                  <button type="button" class="seg-btn" data-pdf-view="mono" data-i18n="pdfViewMono">Monolingual Full</button>
+                  <button type="button" class="seg-btn" data-pdf-view="original" data-i18n="pdfViewOriginal">Original Full</button>
+                </div>
+
+                <div class="pdf-nav-controls">
+                  <button type="button" id="pdf-prev-btn" class="btn btn-xs btn-secondary" data-i18n="pdfPrevPage">Prev</button>
+                  <span class="pdf-page-box">
+                    <input type="number" id="pdf-page-input" class="pdf-page-input tabular" min="1" value="1" aria-label="Page number" />
+                    <span id="pdf-total-pages" class="tabular">/ 1</span>
+                  </span>
+                  <button type="button" id="pdf-next-btn" class="btn btn-xs btn-secondary" data-i18n="pdfNextPage">Next</button>
+                  <span class="toolbar-sep" aria-hidden="true"></span>
+                  <button type="button" id="pdf-zoom-out-btn" class="btn btn-xs btn-secondary" data-i18n-aria="pdfZoomOut" data-i18n-title="pdfZoomOut" aria-label="Zoom out" title="Zoom out">-</button>
+                  <span id="pdf-zoom-label" class="pdf-zoom-readout tabular">Fit</span>
+                  <button type="button" id="pdf-zoom-in-btn" class="btn btn-xs btn-secondary" data-i18n-aria="pdfZoomIn" data-i18n-title="pdfZoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+                  <button type="button" id="pdf-fit-btn" class="btn btn-xs btn-secondary" data-i18n="pdfFitWidth">Fit Width</button>
                 </div>
 
                 <div class="download-actions">
-                  <a id="download-mono" class="btn btn-xs btn-secondary disabled" href="#" download>Download Mono</a>
-                  <a id="download-bi" class="btn btn-xs btn-primary disabled" href="#" download>Download Bilingual</a>
+                  <a id="download-mono" class="btn btn-xs btn-secondary disabled" href="#" data-i18n="btnDownloadMono">Download Mono</a>
+                  <a id="download-bi" class="btn btn-xs btn-primary disabled" href="#" data-i18n="btnDownloadBi">Download Bilingual</a>
                 </div>
               </div>
 
               <div class="pdf-panes" id="pdf-panes">
                 <div class="pdf-pane" id="pane-left">
-                  <div class="pane-label" id="pane-left-label">Original PDF</div>
-                  <iframe id="frame-left" title="Left PDF Preview"></iframe>
+                  <div class="pane-label">
+                    <span id="pane-left-label" data-i18n="paneOriginal">Original PDF</span>
+                    <span id="left-pane-status" class="pane-hint tabular"></span>
+                  </div>
+                  <div class="pdf-canvas-viewport" id="viewport-left">
+                    <img id="img-left" class="pdf-page-img fit-width hidden" alt="Left PDF Page Preview" />
+                    <div id="placeholder-left" class="pdf-placeholder hidden"></div>
+                  </div>
                 </div>
                 <div class="pdf-pane" id="pane-right">
                   <div class="pane-label">
-                    <span id="pane-right-label">Translated Output</span>
-                    <span id="right-pane-status" class="pane-hint">Pending render...</span>
+                    <span id="pane-right-label" data-i18n="paneOutput">Translated Output</span>
+                    <span id="right-pane-status" class="pane-hint tabular">Pending render...</span>
                   </div>
-                  <iframe id="frame-right" title="Right PDF Preview"></iframe>
+                  <div class="pdf-canvas-viewport" id="viewport-right">
+                    <img id="img-right" class="pdf-page-img fit-width hidden" alt="Right PDF Page Preview" />
+                    <div id="placeholder-right" class="pdf-placeholder hidden"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -611,17 +648,18 @@
   <!-- Accessible Delete Confirmation Dialog -->
   <dialog id="delete-dialog" class="confirm-dialog" aria-labelledby="delete-dialog-title">
     <div class="dialog-card">
-      <h3 id="delete-dialog-title">Delete Translation Job?</h3>
-      <p id="delete-dialog-body">
+      <h3 id="delete-dialog-title" data-i18n="deleteDialogTitle">Delete Translation Job?</h3>
+      <p id="delete-dialog-body" data-i18n="deleteDialogBody">
         This will permanently remove the job record, sections, cached chunks, logs, and generated PDFs for this job.
       </p>
       <div class="dialog-actions">
-        <button type="button" id="delete-cancel-btn" class="btn btn-secondary">Cancel</button>
-        <button type="button" id="delete-confirm-btn" class="btn btn-danger">Delete Job</button>
+        <button type="button" id="delete-cancel-btn" class="btn btn-secondary" data-i18n="btnCancel">Cancel</button>
+        <button type="button" id="delete-confirm-btn" class="btn btn-danger" data-i18n="btnDeleteJob">Delete Job</button>
       </div>
     </div>
   </dialog>
 
+  <script src="/static/i18n.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

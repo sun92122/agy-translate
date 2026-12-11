@@ -1,4 +1,5 @@
 const THEME_KEY = "agy_translate_theme";
+const { t, detectBrowserLocale, setLocale } = window.AgyI18n;
 
 const state = {
   jobs: [],
@@ -12,6 +13,12 @@ const state = {
   sourceTab: "file",
   workspaceTab: "console",
   pdfView: "dual",
+  pdfPage: 1,
+  pdfMaxPages: 1,
+  pdfZoom: 1.0,
+  pdfFitWidth: true,
+  pdfMetaCache: {},
+  pdfRenderSeq: 0,
   selectedFiles: [],
   selectedSectionId: null,
   glossaryQuery: "",
@@ -62,7 +69,7 @@ function formatNumber(n) {
 }
 
 function basename(pathStr) {
-  if (!pathStr) return "Untitled";
+  if (!pathStr) return t("untitledDoc");
   return String(pathStr).split(/[/\\]/).pop() || pathStr;
 }
 
@@ -83,11 +90,7 @@ function applyTheme(theme) {
 
 function initTheme() {
   const saved = localStorage.getItem(THEME_KEY);
-  if (saved === "dark" || saved === "light") {
-    applyTheme(saved);
-  } else {
-    applyTheme("light");
-  }
+  applyTheme(saved === "dark" || saved === "light" ? saved : "light");
   el("theme-toggle-btn").addEventListener("click", () => {
     const current = document.documentElement.getAttribute("data-theme") || "light";
     applyTheme(current === "dark" ? "light" : "dark");
@@ -104,10 +107,12 @@ async function refreshHealth() {
     const agyText = el("health-agy-text");
     if (data.agy_available) {
       agyBadge.className = "sys-pill ok";
-      agyText.textContent = data.agy_version ? `agy ${data.agy_version}` : "agy Ready";
+      agyText.textContent = data.agy_version
+        ? t("agyVersion", { version: data.agy_version })
+        : t("agyReady");
     } else {
       agyBadge.className = "sys-pill error";
-      agyText.textContent = "agy Not Found";
+      agyText.textContent = t("agyNotFound");
     }
 
     const mcpBadge = el("health-mcp-badge");
@@ -115,15 +120,15 @@ async function refreshHealth() {
     const regBtn = el("register-mcp-btn");
     if (data.mcp_registered) {
       mcpBadge.className = "sys-pill ok";
-      mcpText.textContent = "MCP: Registered";
+      mcpText.textContent = t("mcpRegistered");
       regBtn.classList.add("hidden");
     } else if (data.agy_available) {
       mcpBadge.className = "sys-pill warn";
-      mcpText.textContent = "MCP: Missing";
+      mcpText.textContent = t("mcpMissing");
       regBtn.classList.remove("hidden");
     } else {
       mcpBadge.className = "sys-pill muted";
-      mcpText.textContent = "MCP: Unavailable";
+      mcpText.textContent = t("mcpUnavailable");
       regBtn.classList.add("hidden");
     }
 
@@ -131,13 +136,13 @@ async function refreshHealth() {
     const activeText = el("active-jobs-text");
     if (data.active_jobs > 0) {
       activeBadge.classList.remove("hidden");
-      activeText.textContent = `${data.active_jobs} running`;
+      activeText.textContent = t("activeRunning", { count: data.active_jobs });
     } else {
       activeBadge.classList.add("hidden");
     }
   } catch {
     el("health-agy-badge").className = "sys-pill error";
-    el("health-agy-text").textContent = "Server Offline";
+    el("health-agy-text").textContent = t("serverOffline");
   }
 }
 
@@ -151,9 +156,9 @@ async function handleRegisterMcp() {
       throw new Error(err.detail || `HTTP ${res.status}`);
     }
     await refreshHealth();
-    setComposerFeedback("MCP server registered with agy.", "ok");
+    setComposerFeedback(t("fbMcpRegistered"), "ok");
   } catch (err) {
-    setComposerFeedback(`MCP registration failed: ${err.message}`, "error");
+    setComposerFeedback(t("fbMcpFailed", { msg: err.message }), "error");
   } finally {
     btn.disabled = false;
   }
@@ -208,7 +213,7 @@ function addFilesToQueue(fileList) {
     f.name.toLowerCase().endsWith(".pdf")
   );
   if (incoming.length === 0) {
-    setComposerFeedback("Please select valid .pdf files.", "error");
+    setComposerFeedback(t("fbInvalidPdf"), "error");
     return;
   }
   const existingKeys = new Set(state.selectedFiles.map((f) => `${f.name}:${f.size}`));
@@ -220,7 +225,7 @@ function addFilesToQueue(fileList) {
     }
   });
   renderFileQueue();
-  setComposerFeedback(`${state.selectedFiles.length} PDF(s) queued.`, "ok");
+  setComposerFeedback(t("fbFilesQueued", { count: state.selectedFiles.length }), "ok");
 }
 
 function appendCommonFormFields(fd, { autoStart }) {
@@ -253,16 +258,16 @@ async function submitComposer({ autoStart }) {
     if (state.sourceTab === "arxiv") {
       const arxivVal = el("arxiv-id").value.trim();
       if (!arxivVal) {
-        setComposerFeedback("Enter an arXiv ID or URL first.", "error");
+        setComposerFeedback(t("fbEnterArxiv"), "error");
         return;
       }
       endpoint = "/api/jobs/arxiv";
       fd.append("arxiv_id", arxivVal);
       appendCommonFormFields(fd, { autoStart });
-      setComposerFeedback("Downloading arXiv PDF & inspecting...", "");
+      setComposerFeedback(t("fbDownloadingArxiv"), "");
     } else {
       if (state.selectedFiles.length === 0) {
-        setComposerFeedback("Select at least one PDF file first.", "error");
+        setComposerFeedback(t("fbSelectPdf"), "error");
         return;
       }
       if (state.selectedFiles.length === 1) {
@@ -273,16 +278,13 @@ async function submitComposer({ autoStart }) {
         state.selectedFiles.forEach((f) => fd.append("files", f));
       }
       appendCommonFormFields(fd, { autoStart });
-      setComposerFeedback(
-        autoStart ? "Uploading & starting translation..." : "Inspecting PDF(s)...",
-        ""
-      );
+      setComposerFeedback(autoStart ? t("fbUploading") : t("fbInspecting"), "");
     }
 
     const res = await fetch(endpoint, { method: "POST", body: fd });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.detail || `Request failed (${res.status})`);
+      throw new Error(data.detail || `HTTP ${res.status}`);
     }
 
     let firstDetail = data.detail || null;
@@ -298,12 +300,12 @@ async function submitComposer({ autoStart }) {
     if (firstDetail) {
       await selectJob(firstDetail.job.job_id);
       setComposerFeedback(
-        autoStart ? "Job started and streaming live telemetry." : "Pre-flight inspection ready.",
+        autoStart ? t("fbJobStarted") : t("fbInspectReady"),
         "ok"
       );
     }
   } catch (err) {
-    setComposerFeedback(`Error: ${err.message}`, "error");
+    setComposerFeedback(`${err.message}`, "error");
   } finally {
     submitBtn.disabled = false;
     inspectBtn.disabled = false;
@@ -342,7 +344,7 @@ function renderJobsList() {
   if (filtered.length === 0) {
     const empty = document.createElement("li");
     empty.className = "panel-hint";
-    empty.textContent = state.jobs.length === 0 ? "No translation jobs yet." : "No matching jobs.";
+    empty.textContent = state.jobs.length === 0 ? t("noJobsYet") : t("noMatchingJobs");
     list.appendChild(empty);
     return;
   }
@@ -353,7 +355,11 @@ function renderJobsList() {
       ["TRANSLATED", "SKIPPED"].includes(s.status)
     ).length;
     const totalSecs = detail.sections.length;
-    const pct = totalSecs > 0 ? Math.round((doneSecs / totalSecs) * 100) : job.status === "COMPLETED" ? 100 : 0;
+    const pct = totalSecs > 0
+      ? Math.round((doneSecs / totalSecs) * 100)
+      : job.status === "COMPLETED"
+        ? 100
+        : 0;
     const label = job.title || basename(job.source_pdf_path);
 
     const li = document.createElement("li");
@@ -366,8 +372,8 @@ function renderJobsList() {
           <button
             type="button"
             class="file-remove-btn job-delete-btn"
-            aria-label="Delete job ${escapeHtml(label)}"
-            title="Delete job"
+            aria-label="${escapeHtml(t("btnDelete"))} ${escapeHtml(label)}"
+            title="${escapeHtml(t("btnDelete"))}"
             data-delete-job="${escapeHtml(job.job_id)}"
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -412,8 +418,7 @@ async function loadJobs() {
 function openDeleteDialog(jobId, label) {
   state.pendingDeleteJobId = jobId;
   state.lastFocusedBeforeDialog = document.activeElement;
-  el("delete-dialog-body").textContent =
-    `Permanently remove "${label}" (${jobId}), including sections, cached chunks, agy logs, and generated PDFs?`;
+  el("delete-dialog-body").textContent = t("deleteConfirmMsg", { label, jobId });
   const dlg = el("delete-dialog");
   if (typeof dlg.showModal === "function") {
     dlg.showModal();
@@ -458,7 +463,7 @@ async function confirmDeleteJob() {
     }
     await loadJobs();
     await refreshHealth();
-    setComposerFeedback(`Deleted job ${jobId}.`, "ok");
+    setComposerFeedback(t("fbDeletedJob", { jobId }), "ok");
   } catch (err) {
     closeDeleteDialog();
     setComposerFeedback(err.message, "error");
@@ -480,13 +485,18 @@ function closeEventStream() {
 }
 
 async function selectJob(jobId) {
+  const isNewJob = state.currentJobId !== jobId;
   closeEventStream();
   state.currentJobId = jobId;
   state.logs = [];
   state.selectedSectionId = null;
+  if (isNewJob) {
+    state.pdfPage = 1;
+    state.pdfMaxPages = 1;
+  }
   clearAgentStreamCard();
   el("chunk-inspector-body").innerHTML =
-    '<div class="inspector-placeholder">Select any section from the outline to compare <code>{vN}</code>-masked source text against saved translations.</div>';
+    `<div class="inspector-placeholder">${escapeHtml(t("inspectorPlaceholder"))}</div>`;
   el("inspector-section-badge").classList.add("hidden");
 
   renderJobsList();
@@ -642,18 +652,18 @@ function renderStepper(detail) {
   el("step-meta-inspect").textContent = `${job.page_count} pp · ${job.detected_primary_lang || "auto"}`;
   el("step-meta-extract").textContent =
     detail.sections.length > 0
-      ? `${detail.sections.length} sections · ${detail.total_chunks} chunks`
-      : "Sections & {vN} masking";
+      ? t("step2Summary", { sections: detail.sections.length, chunks: detail.total_chunks })
+      : t("step2MetaDefault");
   if (activeSec && job.status === "IN_PROGRESS") {
-    el("step-meta-translate").textContent = `Translating ${activeSec}...`;
+    el("step-meta-translate").textContent = t("step3Translating", { section: activeSec });
   } else {
     el("step-meta-translate").textContent =
       detail.total_chunks > 0
-        ? `${detail.completed_chunks}/${detail.total_chunks} chunks saved`
-        : "Glossary & section batches";
+        ? t("step3ChunksSaved", { done: detail.completed_chunks, total: detail.total_chunks })
+        : t("step3MetaDefault");
   }
   const hasOutputs = job.outputs && (job.outputs.mono_pdf || job.outputs.bilingual_pdf);
-  el("step-meta-render").textContent = hasOutputs ? "PDF artifacts ready" : "Adaptive layout assembly";
+  el("step-meta-render").textContent = hasOutputs ? t("step4Ready") : t("step4MetaDefault");
 }
 
 function updateElapsedTimer(detail) {
@@ -679,6 +689,34 @@ function updateElapsedTimer(detail) {
   durationEl.textContent = telemetryDur ? formatDuration(telemetryDur) : "--:--";
 }
 
+function updateDownloadLinks(detail) {
+  const job = detail.job;
+  const outputs = job.outputs || {};
+  const hasMono = Boolean(outputs.mono_pdf);
+  const hasBi = Boolean(outputs.bilingual_pdf);
+
+  const dlMono = el("download-mono");
+  const dlBi = el("download-bi");
+  dlMono.classList.toggle("disabled", !hasMono);
+  dlBi.classList.toggle("disabled", !hasBi);
+
+  if (hasMono) {
+    dlMono.href = `/api/jobs/${job.job_id}/pdf/mono?download=true`;
+    dlMono.setAttribute("download", "");
+  } else {
+    dlMono.href = "#";
+    dlMono.removeAttribute("download");
+  }
+
+  if (hasBi) {
+    dlBi.href = `/api/jobs/${job.job_id}/pdf/bilingual?download=true`;
+    dlBi.setAttribute("download", "");
+  } else {
+    dlBi.href = "#";
+    dlBi.removeAttribute("download");
+  }
+}
+
 function renderJobDetail(detail) {
   state.currentDetail = detail;
   const job = detail.job;
@@ -690,8 +728,8 @@ function renderJobDetail(detail) {
 
   el("job-id-badge").textContent = job.job_id;
   el("job-title").textContent = job.title || basename(job.source_pdf_path);
-  const pageText = job.pages ? `pages ${job.pages}` : `${job.page_count} pages`;
-  el("job-subtitle").textContent = `${basename(job.source_pdf_path)} · ${pageText} · mode=${job.output_mode}`;
+  const pageText = job.pages ? `pages ${job.pages}` : `${job.page_count} pp`;
+  el("job-subtitle").textContent = `${basename(job.source_pdf_path)} · ${pageText} · ${job.output_mode}`;
 
   const modelBadge = el("job-model-badge");
   if (tel.model || tel.effort) {
@@ -721,14 +759,15 @@ function renderJobDetail(detail) {
   ].includes(job.status);
   const isRunning = job.status === "IN_PROGRESS";
   el("resume-btn").classList.toggle("hidden", !canResume);
-  el("resume-btn-label").textContent = job.status === "INSPECTED" ? "Start Translation" : "Resume";
+  el("resume-btn-label").textContent =
+    job.status === "INSPECTED" ? t("btnStartTranslation") : t("btnResume");
   el("cancel-btn").classList.toggle("hidden", !isRunning);
 
   // Alert banner
   if (job.error_message) {
     showAlert(job.error_message, job.status === "CANCELLED" ? "warning" : "error");
   } else if (!job.needs_translation && job.skip_reason) {
-    showAlert(`Skipped translation: ${job.skip_reason}`, "warning");
+    showAlert(t("fbSkippedReason", { reason: job.skip_reason }), "warning");
   } else {
     showAlert("", "info");
   }
@@ -737,17 +776,19 @@ function renderJobDetail(detail) {
 
   // KPI strip
   el("kpi-pages").textContent = `${job.page_count} pp`;
-  el("kpi-engine").textContent = job.is_scanned ? `${job.recommended_engine} (scanned)` : job.recommended_engine;
+  el("kpi-engine").textContent = job.is_scanned
+    ? t("kpiScanned", { engine: job.recommended_engine })
+    : job.recommended_engine;
   el("kpi-lang").textContent = `${job.detected_primary_lang || "auto"} -> ${job.target_lang}`;
-  el("kpi-ratio").textContent = `Target ratio: ${(job.target_lang_ratio * 100).toFixed(1)}%`;
+  el("kpi-ratio").textContent = t("kpiRatio", { pct: (job.target_lang_ratio * 100).toFixed(1) });
 
   const doneSecs = detail.sections.filter((s) =>
     ["TRANSLATED", "SKIPPED"].includes(s.status)
   ).length;
   el("kpi-progress").textContent =
     detail.sections.length > 0
-      ? `${doneSecs}/${detail.sections.length} sec · ${detail.completed_chunks}/${detail.total_chunks} chk`
-      : "Pending extract";
+      ? `${doneSecs}/${detail.sections.length} sec · ${detail.completed_chunks}/${detail.total_chunks}`
+      : t("kpiPendingExtract");
   const pct =
     detail.total_chunks > 0
       ? Math.round((detail.completed_chunks / detail.total_chunks) * 100)
@@ -757,17 +798,25 @@ function renderJobDetail(detail) {
   el("kpi-progress-bar").style.width = `${pct}%`;
 
   updateElapsedTimer(detail);
-  el("kpi-tool-calls").textContent = `${tel.tool_calls_count || 0} MCP calls`;
+  el("kpi-tool-calls").textContent = t("kpiMcpCalls", { count: tel.tool_calls_count || 0 });
   el("kpi-tokens").textContent = formatNumber(tel.total_tokens || 0);
-  el("kpi-tokens-breakdown").textContent =
-    `In ${formatNumber(tel.input_tokens)} · Out ${formatNumber(tel.output_tokens)} · Think ${formatNumber(tel.thinking_tokens)}`;
+  el("kpi-tokens-breakdown").textContent = t("kpiTokensBreakdown", {
+    inTok: formatNumber(tel.input_tokens),
+    outTok: formatNumber(tel.output_tokens),
+    thinkTok: formatNumber(tel.thinking_tokens),
+  });
 
   el("tab-count-sections").textContent = String(detail.sections.length);
   el("download-logs-link").href = `/api/jobs/${job.job_id}/logs?download=true`;
 
+  updateDownloadLinks(detail);
   renderSectionsTable(detail);
   renderGlossary(detail.glossary || {});
-  renderPdfPreview(detail);
+
+  // Only render PDF preview images when the PDF Preview tab is active so job switching never triggers unnecessary fetches.
+  if (state.workspaceTab === "pdf") {
+    renderPdfPreview(detail);
+  }
 }
 
 /* Workspace Tabs */
@@ -781,6 +830,10 @@ function setWorkspaceTab(tab) {
   el("ws-panel-console").classList.toggle("hidden", tab !== "console");
   el("ws-panel-sections").classList.toggle("hidden", tab !== "sections");
   el("ws-panel-pdf").classList.toggle("hidden", tab !== "pdf");
+
+  if (tab === "pdf" && state.currentDetail) {
+    renderPdfPreview(state.currentDetail);
+  }
 }
 
 /* Logs Rendering */
@@ -806,11 +859,9 @@ function renderLogs() {
   });
 
   if (filtered.length === 0) {
-    container.innerHTML = `<div class="logs-empty">${
-      state.logs.length === 0
-        ? "No agy execution logs recorded for this job yet."
-        : "No log entries match the current filter."
-    }</div>`;
+    container.innerHTML = `<div class="logs-empty">${escapeHtml(
+      state.logs.length === 0 ? t("logsEmpty") : t("logsNoMatch")
+    )}</div>`;
     return;
   }
 
@@ -845,7 +896,7 @@ function renderLogs() {
     if (payloadParts.length > 0) {
       detailHtml = `
         <details class="log-details">
-          <summary>Inspect payload</summary>
+          <summary>${escapeHtml(t("inspectPayload"))}</summary>
           <pre class="log-payload-pre">${escapeHtml(payloadParts.join("\n\n"))}</pre>
         </details>
       `;
@@ -875,7 +926,7 @@ function renderSectionsTable(detail) {
   tbody.innerHTML = "";
   if (!detail.sections.length) {
     const tr = document.createElement("tr");
-    tr.innerHTML = '<td colspan="4" class="panel-hint">Sections populate once extract_ir_and_outline completes.</td>';
+    tr.innerHTML = `<td colspan="4" class="panel-hint">${escapeHtml(t("sectionsPending"))}</td>`;
     tbody.appendChild(tr);
     return;
   }
@@ -911,16 +962,16 @@ async function loadSectionChunks(jobId, sectionId) {
   badge.classList.remove("hidden");
 
   const body = el("chunk-inspector-body");
-  body.innerHTML = '<div class="inspector-placeholder">Loading section chunks...</div>';
+  body.innerHTML = `<div class="inspector-placeholder">${escapeHtml(t("loadingChunks"))}</div>`;
 
   try {
     const res = await fetch(`/api/jobs/${jobId}/sections/${encodeURIComponent(sectionId)}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    el("inspector-title").textContent = data.section?.title || "Section Chunk Inspector";
+    el("inspector-title").textContent = data.section?.title || t("chunkInspectorTitle");
 
     if (!data.chunks || data.chunks.length === 0) {
-      body.innerHTML = '<div class="inspector-placeholder">No chunks found for this section.</div>';
+      body.innerHTML = `<div class="inspector-placeholder">${escapeHtml(t("noChunksFound"))}</div>`;
       return;
     }
 
@@ -938,7 +989,7 @@ async function loadSectionChunks(jobId, sectionId) {
       const translatedDisplay =
         chunk.translated_text !== null && chunk.translated_text !== undefined
           ? escapeHtml(chunk.translated_text)
-          : '<span class="panel-hint">Not translated yet</span>';
+          : `<span class="panel-hint">${escapeHtml(t("notTranslatedYet"))}</span>`;
 
       card.innerHTML = `
         <div class="chunk-card-head">
@@ -948,11 +999,11 @@ async function loadSectionChunks(jobId, sectionId) {
         ${phBadges ? `<div class="chunk-ph-list">${phBadges}</div>` : ""}
         <div class="chunk-cols">
           <div>
-            <span class="chunk-col-label">Source (Masked)</span>
+            <span class="chunk-col-label">${escapeHtml(t("chunkSourceLabel"))}</span>
             <pre class="chunk-text">${escapeHtml(chunk.source_masked_text)}</pre>
           </div>
           <div>
-            <span class="chunk-col-label">Saved Output</span>
+            <span class="chunk-col-label">${escapeHtml(t("chunkOutputLabel"))}</span>
             <pre class="chunk-text">${translatedDisplay}</pre>
           </div>
         </div>
@@ -960,7 +1011,7 @@ async function loadSectionChunks(jobId, sectionId) {
       body.appendChild(card);
     });
   } catch (err) {
-    body.innerHTML = `<div class="inspector-placeholder">Failed to load chunks: ${escapeHtml(err.message)}</div>`;
+    body.innerHTML = `<div class="inspector-placeholder">${escapeHtml(err.message)}</div>`;
   }
 }
 
@@ -976,9 +1027,9 @@ function renderGlossary(glossary) {
   );
 
   if (filtered.length === 0) {
-    wrap.innerHTML = `<span class="panel-hint">${
-      entries.length === 0 ? "No domain glossary terms persisted yet." : "No matching terms."
-    }</span>`;
+    wrap.innerHTML = `<span class="panel-hint">${escapeHtml(
+      entries.length === 0 ? t("glossaryEmpty") : t("glossaryNoMatch")
+    )}</span>`;
     return;
   }
 
@@ -993,85 +1044,182 @@ function renderGlossary(glossary) {
   });
 }
 
-/* PDF Preview & Theater Mode */
-function renderPdfPreview(detail) {
+/* Interactive Image-Based PDF Page Viewer (Zero Unintended Downloads) */
+async function fetchPdfMeta(jobId, variant, signature) {
+  const key = `${jobId}:${variant}:${signature}`;
+  if (state.pdfMetaCache[key]) {
+    return state.pdfMetaCache[key];
+  }
+  const res = await fetch(`/api/jobs/${jobId}/pdf/${variant}/meta`);
+  if (!res.ok) {
+    return null;
+  }
+  const meta = await res.json();
+  state.pdfMetaCache[key] = meta;
+  return meta;
+}
+
+function applyZoomToImage(img) {
+  if (state.pdfFitWidth) {
+    img.classList.add("fit-width");
+    img.classList.remove("custom-zoom");
+    img.style.width = "";
+  } else {
+    img.classList.remove("fit-width");
+    img.classList.add("custom-zoom");
+    img.style.width = `${Math.round(state.pdfZoom * 100)}%`;
+  }
+}
+
+function showPanePlaceholder(side, message) {
+  const img = el(`img-${side}`);
+  const ph = el(`placeholder-${side}`);
+  const statusEl = el(`${side}-pane-status`);
+  img.classList.add("hidden");
+  img.removeAttribute("src");
+  ph.textContent = message;
+  ph.classList.remove("hidden");
+  statusEl.textContent = t("pdfPending");
+}
+
+function loadPanePageImage(side, jobId, variant, pageNum, totalPages, renderSeq) {
+  const img = el(`img-${side}`);
+  const ph = el(`placeholder-${side}`);
+  const statusEl = el(`${side}-pane-status`);
+  const clamped = Math.max(1, Math.min(totalPages, pageNum));
+  const scale = state.pdfFitWidth ? 1.5 : Math.min(2.5, Math.max(0.75, 1.5 * state.pdfZoom));
+  const url = `/api/jobs/${jobId}/pdf/${variant}/page/${clamped}?scale=${scale.toFixed(2)}`;
+
+  statusEl.textContent = `${clamped} / ${totalPages}`;
+  ph.textContent = t("pdfLoadingPage");
+  if (img.dataset.currentUrl !== url) {
+    ph.classList.remove("hidden");
+    img.classList.add("hidden");
+  }
+
+  img.onload = () => {
+    if (state.pdfRenderSeq !== renderSeq) return;
+    ph.classList.add("hidden");
+    img.classList.remove("hidden");
+    applyZoomToImage(img);
+  };
+  img.onerror = () => {
+    if (state.pdfRenderSeq !== renderSeq) return;
+    img.classList.add("hidden");
+    ph.textContent = t("pdfErrorRender");
+    ph.classList.remove("hidden");
+  };
+
+  applyZoomToImage(img);
+  if (img.dataset.currentUrl !== url) {
+    img.dataset.currentUrl = url;
+    img.src = url;
+  }
+}
+
+async function renderPdfPreview(detail) {
+  if (!detail || !detail.job) return;
+  const renderSeq = ++state.pdfRenderSeq;
   const job = detail.job;
   const outputs = job.outputs || {};
   const hasMono = Boolean(outputs.mono_pdf);
   const hasBi = Boolean(outputs.bilingual_pdf);
+  const signature = `${outputs.mono_pdf || ""}|${outputs.bilingual_pdf || ""}`;
 
-  const dlMono = el("download-mono");
-  const dlBi = el("download-bi");
-  dlMono.classList.toggle("disabled", !hasMono);
-  dlBi.classList.toggle("disabled", !hasBi);
-  dlMono.href = hasMono ? `/api/jobs/${job.job_id}/pdf/mono` : "#";
-  dlBi.href = hasBi ? `/api/jobs/${job.job_id}/pdf/bilingual` : "#";
+  updateDownloadLinks(detail);
+
+  el("pdf-zoom-label").textContent = state.pdfFitWidth
+    ? t("pdfFitWidth")
+    : `${Math.round(state.pdfZoom * 100)}%`;
 
   const panes = el("pdf-panes");
   const paneLeft = el("pane-left");
   const paneRight = el("pane-right");
-  const frameLeft = el("frame-left");
-  const frameRight = el("frame-right");
-  const rightStatus = el("right-pane-status");
 
-  const origUrl = `/api/jobs/${job.job_id}/pdf/original`;
-  const monoUrl = `/api/jobs/${job.job_id}/pdf/mono`;
-  const biUrl = `/api/jobs/${job.job_id}/pdf/bilingual`;
-
-  const setSrc = (frame, url) => {
-    if (frame.dataset.loadedSrc !== url) {
-      frame.src = url;
-      frame.dataset.loadedSrc = url;
-    }
-  };
+  let leftVariant = "original";
+  let rightVariant = null;
 
   if (state.pdfView === "dual") {
     panes.classList.remove("single");
     paneLeft.classList.remove("hidden");
     paneRight.classList.remove("hidden");
-    el("pane-left-label").textContent = "Original PDF";
-    setSrc(frameLeft, origUrl);
-
+    el("pane-left-label").textContent = t("paneOriginal");
+    leftVariant = "original";
     if (hasMono) {
-      el("pane-right-label").textContent = "Translated Monolingual PDF";
-      rightStatus.textContent = "Ready";
-      setSrc(frameRight, monoUrl);
+      el("pane-right-label").textContent = t("paneMono");
+      rightVariant = "mono";
     } else if (hasBi) {
-      el("pane-right-label").textContent = "Translated Bilingual PDF";
-      rightStatus.textContent = "Ready";
-      setSrc(frameRight, biUrl);
+      el("pane-right-label").textContent = t("paneBilingual");
+      rightVariant = "bilingual";
     } else {
-      el("pane-right-label").textContent = "Translated Output";
-      rightStatus.textContent = "Pending render...";
-      frameRight.removeAttribute("src");
-      delete frameRight.dataset.loadedSrc;
+      el("pane-right-label").textContent = t("paneOutput");
+      rightVariant = null;
     }
   } else {
     panes.classList.add("single");
     paneRight.classList.add("hidden");
     paneLeft.classList.remove("hidden");
-
     if (state.pdfView === "bilingual") {
-      el("pane-left-label").textContent = "Bilingual Side-by-Side (2-Up)";
-      if (hasBi) {
-        setSrc(frameLeft, biUrl);
-      } else {
-        frameLeft.removeAttribute("src");
-        delete frameLeft.dataset.loadedSrc;
-      }
+      el("pane-left-label").textContent = t("paneBilingual");
+      leftVariant = hasBi ? "bilingual" : null;
     } else if (state.pdfView === "mono") {
-      el("pane-left-label").textContent = "Monolingual Translated PDF";
-      if (hasMono) {
-        setSrc(frameLeft, monoUrl);
-      } else {
-        frameLeft.removeAttribute("src");
-        delete frameLeft.dataset.loadedSrc;
-      }
+      el("pane-left-label").textContent = t("paneMono");
+      leftVariant = hasMono ? "mono" : null;
     } else {
-      el("pane-left-label").textContent = "Original Source PDF";
-      setSrc(frameLeft, origUrl);
+      el("pane-left-label").textContent = t("paneOriginal");
+      leftVariant = "original";
     }
   }
+
+  const [leftMeta, rightMeta] = await Promise.all([
+    leftVariant ? fetchPdfMeta(job.job_id, leftVariant, signature) : Promise.resolve(null),
+    rightVariant ? fetchPdfMeta(job.job_id, rightVariant, signature) : Promise.resolve(null),
+  ]);
+  if (state.pdfRenderSeq !== renderSeq) return;
+
+  const maxPages = Math.max(
+    1,
+    leftMeta?.page_count || 0,
+    rightMeta?.page_count || 0
+  );
+  state.pdfMaxPages = maxPages;
+  if (state.pdfPage > maxPages) state.pdfPage = maxPages;
+  if (state.pdfPage < 1) state.pdfPage = 1;
+
+  el("pdf-page-input").value = String(state.pdfPage);
+  el("pdf-page-input").max = String(maxPages);
+  el("pdf-total-pages").textContent = t("pdfPageOf", { total: maxPages });
+  el("pdf-prev-btn").disabled = state.pdfPage <= 1;
+  el("pdf-next-btn").disabled = state.pdfPage >= maxPages;
+
+  if (leftVariant && leftMeta) {
+    loadPanePageImage("left", job.job_id, leftVariant, state.pdfPage, leftMeta.page_count, renderSeq);
+  } else {
+    showPanePlaceholder("left", t("pdfNotRenderedHint"));
+  }
+
+  if (state.pdfView === "dual") {
+    if (rightVariant && rightMeta) {
+      loadPanePageImage(
+        "right",
+        job.job_id,
+        rightVariant,
+        state.pdfPage,
+        rightMeta.page_count,
+        renderSeq
+      );
+    } else {
+      showPanePlaceholder("right", t("pdfNotRenderedHint"));
+    }
+  }
+}
+
+function stepPdfPage(delta) {
+  if (!state.currentDetail) return;
+  const next = Math.max(1, Math.min(state.pdfMaxPages, state.pdfPage + delta));
+  if (next === state.pdfPage) return;
+  state.pdfPage = next;
+  renderPdfPreview(state.currentDetail);
 }
 
 function toggleTheaterMode() {
@@ -1079,11 +1227,24 @@ function toggleTheaterMode() {
   const active = shell.classList.toggle("theater-mode");
   const btn = el("theater-btn");
   btn.setAttribute("aria-pressed", active ? "true" : "false");
-  el("theater-btn-label").textContent = active ? "Exit Theater" : "Theater Mode";
+  el("theater-btn-label").textContent = active ? t("btnExitTheater") : t("btnTheater");
 }
 
 /* Initialization & Event Wiring */
 function setupEventListeners() {
+  el("ui-lang-select").addEventListener("change", (e) => {
+    setLocale(e.target.value, { persist: true });
+    refreshHealth();
+    renderJobsList();
+    if (state.currentDetail) {
+      renderJobDetail(state.currentDetail);
+      renderLogs();
+      el("theater-btn-label").textContent = el("app-shell").classList.contains("theater-mode")
+        ? t("btnExitTheater")
+        : t("btnTheater");
+    }
+  });
+
   el("register-mcp-btn").addEventListener("click", handleRegisterMcp);
 
   document.querySelectorAll("[data-source-tab]").forEach((btn) => {
@@ -1217,7 +1378,7 @@ function setupEventListeners() {
     if (!state.logs.length) return;
     const text = state.logs.map((l) => JSON.stringify(l)).join("\n");
     await navigator.clipboard.writeText(text);
-    setComposerFeedback("Copied agy logs to clipboard.", "ok");
+    setComposerFeedback(t("fbCopiedLogs"), "ok");
   });
 
   // Glossary filter & copy
@@ -1230,10 +1391,10 @@ function setupEventListeners() {
     await navigator.clipboard.writeText(
       JSON.stringify(state.currentDetail.glossary || {}, null, 2)
     );
-    setComposerFeedback("Copied glossary JSON to clipboard.", "ok");
+    setComposerFeedback(t("fbCopiedGlossary"), "ok");
   });
 
-  // PDF view mode
+  // PDF view mode, pagination & zoom controls
   document.querySelectorAll("[data-pdf-view]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.pdfView = btn.dataset.pdfView;
@@ -1243,9 +1404,45 @@ function setupEventListeners() {
       if (state.currentDetail) renderPdfPreview(state.currentDetail);
     });
   });
+
+  el("pdf-prev-btn").addEventListener("click", () => stepPdfPage(-1));
+  el("pdf-next-btn").addEventListener("click", () => stepPdfPage(1));
+  el("pdf-page-input").addEventListener("change", (e) => {
+    const val = parseInt(e.target.value, 10);
+    if (!Number.isNaN(val) && state.currentDetail) {
+      state.pdfPage = Math.max(1, Math.min(state.pdfMaxPages, val));
+      renderPdfPreview(state.currentDetail);
+    }
+  });
+  el("pdf-zoom-out-btn").addEventListener("click", () => {
+    state.pdfFitWidth = false;
+    state.pdfZoom = Math.max(0.5, Number((state.pdfZoom - 0.15).toFixed(2)));
+    if (state.currentDetail) renderPdfPreview(state.currentDetail);
+  });
+  el("pdf-zoom-in-btn").addEventListener("click", () => {
+    state.pdfFitWidth = false;
+    state.pdfZoom = Math.min(2.0, Number((state.pdfZoom + 0.15).toFixed(2)));
+    if (state.currentDetail) renderPdfPreview(state.currentDetail);
+  });
+  el("pdf-fit-btn").addEventListener("click", () => {
+    state.pdfFitWidth = true;
+    state.pdfZoom = 1.0;
+    if (state.currentDetail) renderPdfPreview(state.currentDetail);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (state.workspaceTab !== "pdf") return;
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (e.key === "ArrowLeft") stepPdfPage(-1);
+    if (e.key === "ArrowRight") stepPdfPage(1);
+  });
 }
 
 (async function bootstrap() {
+  const initialLocale = detectBrowserLocale();
+  setLocale(initialLocale, { persist: false });
+  el("ui-lang-select").value = initialLocale;
+
   initTheme();
   setupEventListeners();
   await Promise.all([refreshHealth(), loadJobs()]);
