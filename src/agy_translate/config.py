@@ -26,7 +26,7 @@ class AppConfig(BaseModel):
     default_output_mode: OutputModeLiteral = "bilingual"
     target_lang_skip_threshold: float = 0.85
     scanned_text_page_ratio_threshold: float = 0.10
-    section_max_chars: int = 2600
+    section_max_chars: int = 4000
 
     @property
     def db_path(self) -> Path:

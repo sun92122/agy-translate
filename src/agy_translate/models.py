@@ -37,6 +37,14 @@ class InspectPdfInput(BaseModel):
         default=True,
         description="Whether to translate text inside detected tables.",
     )
+    translate_captions: bool = Field(
+        default=True,
+        description="Whether to translate figure/table/algorithm captions.",
+    )
+    pages: str | None = Field(
+        default=None,
+        description="Optional 1-based page selection range (e.g. '1-3,5').",
+    )
 
 
 class InspectPdfOutput(BaseModel):
@@ -181,6 +189,8 @@ class JobRecord(BaseModel):
     force_translate: bool
     translate_references: bool
     translate_tables: bool
+    translate_captions: bool = True
+    pages: str | None = None
     page_count: int
     recommended_engine: str
     detected_primary_lang: str | None = None

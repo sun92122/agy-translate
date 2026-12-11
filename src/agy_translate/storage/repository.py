@@ -66,6 +66,7 @@ class JobRepository:
     def _row_to_job(row: sqlite3.Row) -> JobRecord:
         outputs_raw = json.loads(row["outputs_json"]) if row["outputs_json"] else {}
         stats_raw = json.loads(row["stats_json"]) if row["stats_json"] else None
+        col_names = set(row.keys())
         return JobRecord(
             job_id=row["job_id"],
             source_pdf_path=row["source_pdf_path"],
@@ -76,6 +77,10 @@ class JobRepository:
             force_translate=bool(row["force_translate"]),
             translate_references=bool(row["translate_references"]),
             translate_tables=bool(row["translate_tables"]),
+            translate_captions=bool(row["translate_captions"])
+            if "translate_captions" in col_names
+            else True,
+            pages=row["pages"] if "pages" in col_names else None,
             page_count=int(row["page_count"]),
             recommended_engine=row["recommended_engine"],
             detected_primary_lang=row["detected_primary_lang"],
@@ -105,6 +110,8 @@ class JobRepository:
         force_translate: bool,
         translate_references: bool,
         translate_tables: bool,
+        translate_captions: bool = True,
+        pages: str | None = None,
         page_count: int,
         recommended_engine: str,
         detected_primary_lang: str | None,
@@ -122,11 +129,12 @@ class JobRepository:
                 INSERT INTO jobs (
                     job_id, source_pdf_path, source_sha256, target_lang, output_mode,
                     is_scanned, force_translate, translate_references, translate_tables,
+                    translate_captions, pages,
                     page_count, recommended_engine, detected_primary_lang, target_lang_ratio,
                     needs_translation, skip_reason, warnings_json, title, abstract_sample,
                     status, outputs_json, stats_json, error_message, created_at, updated_at
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     NULL, NULL, ?, NULL, NULL, NULL, ?, ?
                 )
                 ON CONFLICT(job_id) DO UPDATE SET
@@ -138,6 +146,8 @@ class JobRepository:
                     force_translate = excluded.force_translate,
                     translate_references = excluded.translate_references,
                     translate_tables = excluded.translate_tables,
+                    translate_captions = excluded.translate_captions,
+                    pages = excluded.pages,
                     page_count = excluded.page_count,
                     recommended_engine = excluded.recommended_engine,
                     detected_primary_lang = excluded.detected_primary_lang,
@@ -158,6 +168,8 @@ class JobRepository:
                     int(force_translate),
                     int(translate_references),
                     int(translate_tables),
+                    int(translate_captions),
+                    pages,
                     page_count,
                     recommended_engine,
                     detected_primary_lang,

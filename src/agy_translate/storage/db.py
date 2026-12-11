@@ -18,6 +18,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     force_translate INTEGER NOT NULL,
     translate_references INTEGER NOT NULL,
     translate_tables INTEGER NOT NULL,
+    translate_captions INTEGER NOT NULL DEFAULT 1,
+    pages TEXT,
     page_count INTEGER NOT NULL,
     recommended_engine TEXT NOT NULL,
     detected_primary_lang TEXT,
@@ -103,9 +105,16 @@ class Database:
         return conn
 
     def initialize(self) -> None:
-        """Create tables and indexes if they do not exist."""
+        """Create tables and indexes if they do not exist, migrating columns idempotently."""
         with self.transaction() as conn:
             conn.executescript(_SCHEMA_SQL)
+            cols = {str(row["name"]) for row in conn.execute("PRAGMA table_info(jobs)").fetchall()}
+            if "translate_captions" not in cols:
+                conn.execute(
+                    "ALTER TABLE jobs ADD COLUMN translate_captions INTEGER NOT NULL DEFAULT 1"
+                )
+            if "pages" not in cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN pages TEXT")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
