@@ -1,0 +1,77 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agy-translate"
+version = "0.1.0"
+description = "Local, layout-preserving academic PDF translation tool powered by Google Antigravity Harness (agy) and Gemini models."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "agy-translate contributors" },
+]
+dependencies = [
+  "mcp>=1.6.0",
+  "pydantic>=2.10.0",
+  "pymupdf>=1.25.0,<2",
+  "lingua-language-detector>=2.1.0",
+  "typer>=0.15.0",
+  "rich>=13.9.0",
+  "fastapi>=0.115.0",
+  "uvicorn>=0.34.0",
+  "python-multipart>=0.0.20",
+]
+
+[project.optional-dependencies]
+babeldoc = [
+  "BabelDOC>=0.5.0",
+]
+ocr = [
+  "rapidocr-onnxruntime>=1.4.0",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.25.0",
+  "httpx>=0.28.0",
+  "ruff>=0.9.0",
+  "mypy>=1.14.0",
+]
+
+[project.scripts]
+agy-translate = "agy_translate.cli:main"
+agy-translate-mcp = "agy_translate.mcp_server.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agy_translate"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_configs = true
+untyped_calls_exclude = ["pymupdf"]
+
+[[tool.mypy.overrides]]
+module = [
+  "pymupdf",
+  "pymupdf.*",
+  "lingua",
+  "rapidocr_onnxruntime.*",
+]
+ignore_missing_imports = true
