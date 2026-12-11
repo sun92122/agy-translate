@@ -1,8 +1,8 @@
 # MCP Server Tool Specification (`agy-translate-mcp`)
 
-The local `agy-translate` MCP Server runs over `stdio` using `FastMCP`. It exposes **5 deterministic tools** so the unmodified `agy` runtime can inspect, translate, validate, and render PDF documents without receiving raw PDF binary or coordinate bloat in its context window.
+The local `agy-translate` MCP Server runs over `stdio` using `MCPServer` (`mcp.server.mcpserver`, the `mcp` v2 successor to `FastMCP`). It exposes **5 deterministic tools** so the unmodified `agy` runtime can inspect, translate, validate, and render PDF documents without receiving raw PDF binary or coordinate bloat in its context window.
 
-All tools return structured JSON objects and follow strict `stdout` hygiene (no debug prints on `stdout`; all logs go to `stderr`).
+All tools return structured JSON objects and follow strict `stdout` hygiene (all logs and library `stdout` output are redirected to `stderr`).
 
 ---
 
@@ -17,7 +17,9 @@ Performs fast pre-flight analysis on a local PDF to determine document structure
   "target_lang": "zh-TW",
   "force_translate": false,
   "translate_references": false,
-  "translate_tables": true
+  "translate_tables": true,
+  "translate_captions": true,
+  "pages": null
 }
 ```
 
