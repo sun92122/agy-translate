@@ -1,0 +1,98 @@
+"""Tests for agy_runner NDJSON parsing, failure classification, and ToS command safety."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from agy_translate.agy_runner import (
+    AgyRunner,
+    StreamEvent,
+    build_agy_command,
+    build_resume_prompt,
+    build_translation_prompt,
+    classify_failure,
+    parse_ndjson_line,
+)
+
+
+def test_parse_ndjson_line_variants() -> None:
+    ev_init = parse_ndjson_line('{"type": "init", "session_id": "s1"}')
+    assert ev_init is not None
+    assert ev_init.event_type == "init"
+
+    ev_step = parse_ndjson_line('{"type": "step_update", "step": "extract_ir_and_outline"}')
+    assert ev_step is not None
+    assert ev_step.event_type == "step_update"
+    assert ev_step.step == "extract_ir_and_outline"
+
+    ev_res = parse_ndjson_line('{"type": "result", "message": "Completed"}')
+    assert ev_res is not None
+    assert ev_res.event_type == "result"
+    assert ev_res.message == "Completed"
+
+    assert parse_ndjson_line("not valid json") is None
+    assert parse_ndjson_line("") is None
+
+
+def test_classify_failure_rate_limit_and_quota() -> None:
+    status_429, _ = classify_failure(1, "HTTP 429 Too Many Requests", [])
+    assert status_429 == "rate_limited"
+
+    status_quota, _ = classify_failure(
+        1,
+        "",
+        [
+            StreamEvent(
+                event_type="error", message="RESOURCE_EXHAUSTED: weekly limit", is_error=True
+            )
+        ],
+    )
+    assert status_quota == "quota_exhausted"
+
+    status_ok, err = classify_failure(0, "", [])
+    assert status_ok == "completed"
+    assert err is None
+
+
+def test_build_agy_command_tos_compliance(tmp_path: Path) -> None:
+    prompt = build_translation_prompt(
+        pdf_path=tmp_path / "paper.pdf",
+        target_lang="zh-TW",
+        output_mode="bilingual",
+    )
+    cmd = build_agy_command(prompt, model="gemini-2.5-pro", effort="high")
+    assert cmd[0] == "agy"
+    assert "--output-format" in cmd
+    assert "stream-json" in cmd
+    assert "--dangerously-skip-permissions" not in cmd
+
+    resume_prompt = build_resume_prompt(job_id="job_123", output_mode="mono")
+    assert "job_123" in resume_prompt
+    assert "extract_ir_and_outline" in resume_prompt
+
+
+def test_agy_runner_executes_stream_json_subprocess(tmp_path: Path) -> None:
+    fake_agy = tmp_path / "fake_agy.py"
+    fake_agy.write_text(
+        "\n".join(
+            [
+                "import json, sys",
+                "print(json.dumps({'type': 'init'}), flush=True)",
+                "print(json.dumps({'type': 'step_update', 'step': 'inspect_pdf'}), flush=True)",
+                "print(json.dumps({'type': 'result', 'message': 'Done'}), flush=True)",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    wrapper = tmp_path / "fake-agy"
+    wrapper.write_text(f'#!/bin/sh\nexec {sys.executable} {fake_agy} "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+
+    runner = AgyRunner(agy_binary=str(wrapper))
+    assert runner.is_agy_available() is True
+    seen: list[StreamEvent] = []
+    res = runner.run("Translate paper", on_event=seen.append)
+    assert res.status == "completed"
+    assert len(seen) == 3
+    assert seen[1].step == "inspect_pdf"
