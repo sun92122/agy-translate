@@ -61,6 +61,8 @@ class TranslationService:
         force_translate: bool = False,
         translate_references: bool = False,
         translate_tables: bool = True,
+        translate_captions: bool = True,
+        pages: str | None = None,
         output_mode: OutputMode | None = None,
         job_id: str | None = None,
     ) -> InspectPdfOutput:
@@ -90,6 +92,8 @@ class TranslationService:
             force_translate=force_translate,
             translate_references=translate_references,
             translate_tables=translate_tables,
+            translate_captions=translate_captions,
+            pages=pages,
             page_count=data.page_count,
             recommended_engine=data.recommended_engine,
             detected_primary_lang=data.detected_primary_lang,
@@ -136,6 +140,8 @@ class TranslationService:
             force_translate=job.force_translate,
             translate_references=job.translate_references,
             translate_tables=job.translate_tables,
+            translate_captions=job.translate_captions,
+            pages=job.pages,
             section_max_chars=self.config.section_max_chars,
             ocr_provider=self.ocr_provider,
         )
