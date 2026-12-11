@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
 
+import httpx
 from fastapi.testclient import TestClient
 
 from agy_translate.agy_runner import AgyRunResult, StreamEvent
@@ -23,9 +26,49 @@ class FakeWebRunner:
     def is_agy_available(self) -> bool:
         return True
 
-    async def run_async(self, prompt: str, on_event=None, model=None, effort=None, cwd=None):
+    def get_agy_version(self) -> str | None:
+        return "1.5.29"
+
+    def is_mcp_registered(self) -> bool:
+        return True
+
+    async def run_async(
+        self,
+        prompt: str,
+        on_event=None,
+        model=None,
+        effort=None,
+        cwd=None,
+        cancel_event=None,
+    ):
         if on_event is not None:
-            await on_event(StreamEvent(event_type="step_update", step="extract_ir_and_outline"))
+            await on_event(
+                StreamEvent(
+                    event_type="init",
+                    conversation_id="conv-web-123",
+                    raw={"event": "init", "conversation_id": "conv-web-123"},
+                )
+            )
+            await on_event(
+                StreamEvent(
+                    event_type="step_update",
+                    step_index=1,
+                    step_type="tool",
+                    state="DONE",
+                    tool_name="agy-translate/extract_ir_and_outline",
+                    tool_summary="agy-translate/extract_ir_and_outline -> 2 sections",
+                    duration_seconds=0.42,
+                    step="extract_ir_and_outline",
+                    raw={
+                        "step_update": {
+                            "tool_info": {
+                                "parameters": {"Arguments": {"job_id": "j1"}},
+                                "output": '{"sections": 2}',
+                            }
+                        }
+                    },
+                )
+            )
 
         # Complete the latest inspected job deterministically via TranslationService.
         jobs = self.service.repo.list_jobs(limit=1)
@@ -48,10 +91,25 @@ class FakeWebRunner:
                     glossary_updates={"Sparse Attention": "稀疏注意力"},
                 )
         self.service.render_translated_pdf(job_id=job.job_id, output_mode="bilingual")
+        result_ev = StreamEvent(
+            event_type="result",
+            duration_seconds=1.25,
+            usage={
+                "input_tokens": 500,
+                "output_tokens": 120,
+                "thinking_tokens": 30,
+                "cache_read_tokens": 200,
+                "total_tokens": 620,
+            },
+            message="Done",
+            raw={"status": "SUCCESS"},
+        )
+        if on_event is not None:
+            await on_event(result_ev)
         return AgyRunResult(
             exit_code=0,
             status="completed",
-            events=[StreamEvent(event_type="result", message="Done")],
+            events=[result_ev],
         )
 
 
@@ -70,13 +128,23 @@ def test_web_api_upload_sse_and_pdf_serving(tmp_config: AppConfig, tmp_path: Pat
 
         health = client.get("/api/health")
         assert health.status_code == 200
-        assert health.json()["agy_available"] is True
+        health_json = health.json()
+        assert health_json["agy_available"] is True
+        assert health_json["agy_version"] == "1.5.29"
+        assert health_json["mcp_registered"] is True
+        assert health_json["active_jobs"] == 0
 
         with pdf_path.open("rb") as f:
             upload = client.post(
                 "/api/jobs",
                 files={"file": ("web_paper.pdf", f, "application/pdf")},
-                data={"target_lang": "zh-TW", "output_mode": "bilingual", "auto_start": "true"},
+                data={
+                    "target_lang": "zh-TW",
+                    "output_mode": "bilingual",
+                    "model": "gemini-2.5-pro",
+                    "effort": "high",
+                    "auto_start": "true",
+                },
             )
         assert upload.status_code == 200
         payload = upload.json()
@@ -85,13 +153,38 @@ def test_web_api_upload_sse_and_pdf_serving(tmp_config: AppConfig, tmp_path: Pat
 
         detail_res = client.get(f"/api/jobs/{job_id}")
         assert detail_res.status_code == 200
-        assert detail_res.json()["job"]["status"] == "COMPLETED"
+        detail_json = detail_res.json()
+        assert detail_json["job"]["status"] == "COMPLETED"
+        assert detail_json["job"]["telemetry"]["model"] == "gemini-2.5-pro"
+        assert detail_json["job"]["telemetry"]["total_tokens"] == 620
 
-        # SSE stream on terminal job must emit progress + done and close cleanly.
+        # Logs JSON and .jsonl download endpoints
+        logs_res = client.get(f"/api/jobs/{job_id}/logs")
+        assert logs_res.status_code == 200
+        logs_list = logs_res.json()["logs"]
+        assert len(logs_list) >= 3
+        assert any(
+            entry["tool_name"] == "agy-translate/extract_ir_and_outline" for entry in logs_list
+        )
+
+        logs_dl = client.get(f"/api/jobs/{job_id}/logs?download=true")
+        assert logs_dl.status_code == 200
+        assert "attachment" in logs_dl.headers.get("content-disposition", "")
+
+        # Section chunk detail inspection
+        first_sec_id = detail_json["sections"][0]["section_id"]
+        sec_res = client.get(f"/api/jobs/{job_id}/sections/{first_sec_id}")
+        assert sec_res.status_code == 200
+        sec_payload = sec_res.json()
+        assert len(sec_payload["chunks"]) >= 1
+        assert "網頁測試翻譯" in (sec_payload["chunks"][0]["translated_text"] or "")
+
+        # SSE stream on terminal job must emit progress, logs_snapshot, and done and close cleanly.
         with client.stream("GET", f"/api/jobs/{job_id}/events") as sse:
             assert sse.status_code == 200
             body = "".join(sse.iter_text())
             assert "event: progress" in body
+            assert "event: logs_snapshot" in body
             assert "event: done" in body
 
         orig_pdf = client.get(f"/api/jobs/{job_id}/pdf/original")
@@ -138,3 +231,77 @@ def test_web_api_resume_and_list_jobs(tmp_config: AppConfig, tmp_path: Path) -> 
         jobs_list = client.get("/api/jobs")
         assert jobs_list.status_code == 200
         assert any(item["job"]["job_id"] == job_id for item in jobs_list.json())
+
+        deleted = client.delete(f"/api/jobs/{job_id}")
+        assert deleted.status_code == 200
+        assert deleted.json()["deleted"] is True
+        assert client.get(f"/api/jobs/{job_id}").status_code == 404
+
+
+def test_web_api_cancel_and_active_delete_guard(tmp_config: AppConfig, tmp_path: Path) -> None:
+    pdf_path = make_single_column_english_pdf(tmp_path / "cancel_paper.pdf")
+
+    class CancellableFakeRunner:
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+
+        def is_agy_available(self) -> bool:
+            return True
+
+        async def run_async(
+            self,
+            prompt: str,
+            on_event=None,
+            model=None,
+            effort=None,
+            cwd=None,
+            cancel_event=None,
+        ):
+            self.started.set()
+            assert cancel_event is not None
+            await cancel_event.wait()
+            return AgyRunResult(
+                exit_code=-15,
+                status="cancelled",
+                events=[],
+                error_message="Cancelled by user",
+            )
+
+    runner = CancellableFakeRunner()
+    app = create_app(config=tmp_config, runner_factory=lambda: runner)  # type: ignore[return-value]
+
+    async def _exercise() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            with pdf_path.open("rb") as f:
+                res = await client.post(
+                    "/api/jobs",
+                    files={"file": ("cancel_paper.pdf", f, "application/pdf")},
+                    data={"target_lang": "zh-TW", "auto_start": "true"},
+                )
+            assert res.status_code == 200
+            job_id = res.json()["inspection"]["job_id"]
+            await asyncio.wait_for(runner.started.wait(), timeout=2.0)
+
+            # Deleting an active job must return 409 Conflict.
+            conflict = await client.delete(f"/api/jobs/{job_id}")
+            assert conflict.status_code == 409
+
+            # Cancelling must terminate cleanly and mark CANCELLED.
+            cancel_res = await client.post(f"/api/jobs/{job_id}/cancel")
+            assert cancel_res.status_code == 200
+            assert cancel_res.json()["cancelled"] is True
+
+            for _ in range(30):
+                detail = await client.get(f"/api/jobs/{job_id}")
+                if detail.json()["job"]["status"] == "CANCELLED":
+                    break
+                await asyncio.sleep(0.02)
+            assert detail.json()["job"]["status"] == "CANCELLED"
+
+            # Delete succeeds once no longer running.
+            ok_del = await client.delete(f"/api/jobs/{job_id}")
+            assert ok_del.status_code == 200
+            assert json.loads(ok_del.text)["deleted"] is True
+
+    asyncio.run(_exercise())
