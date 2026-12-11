@@ -1,0 +1,14 @@
+# <gitmoji> (<scope>): <English subject in imperative mood, no trailing period>
+#
+# Optional body (English or Traditional Chinese allowed):
+# Explain WHY this change is made rather than repeating the diff.
+#
+# Gitmoji quick reference:
+#   🎉 Begin a project          ✨ New feature            🐛 Bug fix
+#   📝 Documentation            ♻️ Refactor               ✅ Tests
+#   ⚡️ Performance              🔧 Config / deps          🎨 Style / format
+#   🔒️ Security / ToS           🔥 Remove code / files    👷 CI / build
+#   🚀 Release
+#
+# Scopes: mcp, pdf, translatability, storage, cli, web, skill, docs, ci
+# Note: Do NOT add Co-authored-by or AI attribution trailers.

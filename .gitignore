@@ -1,0 +1,29 @@
+# Python & uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+dist/
+build/
+*.egg-info/
+
+# Local job state, caches, and sample PDF outputs
+.agy-translate/
+*.db
+*.sqlite
+*.sqlite3
+output/
+
+# Environment & secrets
+.env
+.env.*
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
