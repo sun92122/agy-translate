@@ -6,6 +6,7 @@ import asyncio
 import json
 import shutil
 import subprocess
+import sys
 import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -14,6 +15,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 RunOutcomeStatus = Literal["completed", "rate_limited", "quota_exhausted", "failed"]
+
+MCP_TOOL_NAMES: tuple[str, ...] = (
+    "inspect_pdf",
+    "extract_ir_and_outline",
+    "get_section_chunks",
+    "save_translated_section",
+    "render_translated_pdf",
+)
+SCOPED_ALLOW_RULES: list[str] = [f"mcp(agy-translate/{name})" for name in MCP_TOOL_NAMES]
 
 
 class StreamEvent(BaseModel):
@@ -52,17 +62,38 @@ def parse_ndjson_line(line: str) -> StreamEvent | None:
     known = {"init", "step_update", "result", "error"}
     event_type = raw_type if raw_type in known else "unknown"
 
-    msg_val = payload.get("message") or payload.get("text") or payload.get("output")
-    message = str(msg_val) if msg_val is not None else None
+    message: str | None = None
+    step: str | None = None
+    is_err = False
 
-    step_val = payload.get("step") or payload.get("tool") or payload.get("status")
-    step = str(step_val) if step_val is not None else None
-
-    is_err = bool(
-        payload.get("is_error")
-        or event_type == "error"
-        or str(payload.get("status", "")).lower() in {"error", "failed"}
-    )
+    if event_type == "step_update" and isinstance(payload.get("step_update"), dict):
+        su = payload["step_update"]
+        tool_name = su.get("tool_name") or su.get("tool")
+        step_type = su.get("step_type")
+        state = su.get("state")
+        if tool_name:
+            step = f"{tool_name}:{state}" if state else str(tool_name)
+        elif step_type:
+            step = f"{step_type}:{state}" if state else str(step_type)
+        msg_val = su.get("text_delta") or su.get("message") or su.get("error")
+        message = str(msg_val) if msg_val is not None else None
+        is_err = bool(su.get("is_error") or str(state or "").upper() in {"ERROR", "FAILED"})
+    elif event_type == "result" and isinstance(payload.get("result"), dict):
+        res = payload["result"]
+        msg_val = res.get("response") or res.get("error") or res.get("message")
+        message = str(msg_val) if msg_val is not None else None
+        res_status = str(res.get("status") or "").upper()
+        is_err = bool(res_status and res_status not in {"SUCCESS", "OK", "COMPLETED"})
+    else:
+        msg_val = payload.get("message") or payload.get("text") or payload.get("output")
+        message = str(msg_val) if msg_val is not None else None
+        step_val = payload.get("step") or payload.get("tool") or payload.get("status")
+        step = str(step_val) if step_val is not None else None
+        is_err = bool(
+            payload.get("is_error")
+            or event_type == "error"
+            or str(payload.get("status", "")).lower() in {"error", "failed"}
+        )
 
     return StreamEvent(
         event_type=event_type,
@@ -107,6 +138,8 @@ def build_translation_prompt(
     force_translate: bool = False,
     translate_references: bool = False,
     translate_tables: bool = True,
+    translate_captions: bool = True,
+    pages: str | None = None,
     job_id: str | None = None,
 ) -> str:
     """Build a single high-level task prompt for `agy` driving the paper-translator skill."""
@@ -121,9 +154,12 @@ def build_translation_prompt(
         if job_id
         else ""
     )
+    pages_clause = f', pages="{pages}"' if pages else ""
     return (
         "Follow the paper-translator workflow (.gemini/skills/paper-translator/SKILL.md) "
-        "using the local agy-translate MCP tools.\n"
+        "using the local agy-translate MCP tools "
+        "(inspect_pdf, extract_ir_and_outline, get_section_chunks, "
+        "save_translated_section, render_translated_pdf).\n"
         f"{job_clause}"
         f"PDF path: {pdf_path.resolve()}\n"
         f"Target language: {target_lang}\n"
@@ -131,7 +167,8 @@ def build_translation_prompt(
         f"Output directory: {out_dir_clause}\n"
         f"Options: force_translate={str(force_translate).lower()}, "
         f"translate_references={str(translate_references).lower()}, "
-        f"translate_tables={str(translate_tables).lower()}.\n"
+        f"translate_tables={str(translate_tables).lower()}, "
+        f"translate_captions={str(translate_captions).lower()}{pages_clause}.\n"
         "Inspect translatability first, build a consistent domain glossary, translate all "
         "PENDING sections preserving every {vN} placeholder verbatim, and render the final PDF."
     )
@@ -167,9 +204,13 @@ def build_agy_command(
     agy_binary: str = "agy",
     model: str | None = None,
     effort: str | None = None,
+    use_scoped_settings: bool = True,
 ) -> list[str]:
     """Construct the unmodified official `agy` CLI command (never skipping permissions)."""
     cmd = [agy_binary, "-p", prompt, "--output-format", "stream-json"]
+    if use_scoped_settings:
+        settings_payload = json.dumps({"permissions": {"allow": SCOPED_ALLOW_RULES}})
+        cmd.extend(["--settings", settings_payload])
     if model:
         cmd.extend(["--model", model])
     if effort:
@@ -186,6 +227,50 @@ class AgyRunner:
     def is_agy_available(self) -> bool:
         """Return True if the `agy` CLI binary is discoverable on PATH."""
         return shutil.which(self.agy_binary) is not None
+
+    @staticmethod
+    def default_mcp_binary() -> Path:
+        """Resolve the agy-translate-mcp binary path alongside the current Python."""
+        candidate = Path(sys.executable).parent / "agy-translate-mcp"
+        if candidate.exists():
+            return candidate.resolve()
+        on_path = shutil.which("agy-translate-mcp")
+        if on_path:
+            return Path(on_path).resolve()
+        return candidate.resolve()
+
+    def is_mcp_registered(self, server_name: str = "agy-translate") -> bool:
+        """Return True if the given MCP server name appears in `agy mcp list`."""
+        if not self.is_agy_available():
+            return False
+        proc = subprocess.run(
+            [self.agy_binary, "mcp", "list"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        return proc.returncode == 0 and server_name in proc.stdout
+
+    def ensure_mcp_registered(
+        self,
+        server_name: str = "agy-translate",
+        command_path: Path | None = None,
+    ) -> bool:
+        """Register the local MCP stdio server via `agy mcp add` if not already configured."""
+        if not self.is_agy_available():
+            return False
+        if self.is_mcp_registered(server_name):
+            return True
+        target_cmd = command_path or self.default_mcp_binary()
+        proc = subprocess.run(
+            [self.agy_binary, "mcp", "add", server_name, str(target_cmd)],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        return proc.returncode == 0
 
     def run(
         self,

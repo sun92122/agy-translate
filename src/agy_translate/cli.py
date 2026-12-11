@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -14,6 +13,7 @@ from rich.table import Table
 
 from agy_translate import __version__
 from agy_translate.agy_runner import (
+    SCOPED_ALLOW_RULES,
     AgyRunner,
     StreamEvent,
     build_resume_prompt,
@@ -23,34 +23,32 @@ from agy_translate.config import AppConfig
 from agy_translate.mcp_server.server import main as run_mcp_server
 from agy_translate.mcp_server.tools import TranslationService
 from agy_translate.models import OutputMode
+from agy_translate.sdk_runner import BackendType, RunnerProtocol, get_runner_for_backend
+from agy_translate.workflows.arxiv import download_arxiv_pdf, parse_arxiv_identifier
+from agy_translate.workflows.batch import run_batch_folder
+from agy_translate.workflows.zotero import ZoteroLibrary
 
 app = typer.Typer(
     name="agy-translate",
     help="Layout-preserving academic PDF translation powered by Google Antigravity CLI (agy).",
     no_args_is_help=True,
 )
+zotero_app = typer.Typer(help="Query and translate papers from a local Zotero library.")
+app.add_typer(zotero_app, name="zotero")
 console = Console()
-
-_MCP_TOOL_NAMES = [
-    "inspect_pdf",
-    "extract_ir_and_outline",
-    "get_section_chunks",
-    "save_translated_section",
-    "render_translated_pdf",
-]
 
 
 def _get_service() -> TranslationService:
     return TranslationService(AppConfig())
 
 
-def _get_runner() -> AgyRunner:
-    return AgyRunner()
+def _get_runner(backend: BackendType = "cli") -> RunnerProtocol:
+    return get_runner_for_backend(backend)
 
 
 def _execute_agy_with_progress(
     *,
-    runner: AgyRunner,
+    runner: RunnerProtocol,
     prompt: str,
     model: str | None,
     effort: str | None,
@@ -58,11 +56,18 @@ def _execute_agy_with_progress(
 ) -> int:
     if not runner.is_agy_available():
         console.print(
-            "[red]Error:[/red] Official `agy` CLI was not found on PATH.\n"
-            "Install Google Antigravity CLI and authenticate (`agy` or `agy acp --login`), "
-            "or run `agy-translate setup` for MCP configuration instructions."
+            "[red]Error:[/red] Selected runner backend is unavailable.\n"
+            "Ensure `agy` CLI is installed and signed in (`agy` or `agy login`), "
+            "or install optional `agy-translate[enterprise]` for `--backend sdk`."
         )
         return 1
+
+    ensure_fn = getattr(runner, "ensure_mcp_registered", None)
+    if callable(ensure_fn) and not ensure_fn():
+        console.print(
+            "[yellow]Warning:[/yellow] Could not auto-register `agy-translate` MCP server; "
+            "run `agy-translate setup --register` if tools are missing."
+        )
 
     with console.status(
         "[bold cyan]Running Antigravity (`agy`) translation workflow...[/bold cyan]"
@@ -113,7 +118,7 @@ def root_callback(
         raise typer.Exit(0)
 
     if resume_job:
-        _run_resume_flow(resume_job, output_dir=None, model=None, effort=None)
+        _run_resume_flow(resume_job, output_dir=None, model=None, effort=None, backend="cli")
         raise typer.Exit(0)
 
     if ctx.invoked_subcommand is None:
@@ -138,6 +143,17 @@ def inspect(
         bool,
         typer.Option("--translate-tables/--no-translate-tables", help="Translate table cells."),
     ] = True,
+    translate_captions: Annotated[
+        bool,
+        typer.Option(
+            "--translate-captions/--no-translate-captions",
+            help="Translate figure/table captions.",
+        ),
+    ] = True,
+    pages: Annotated[
+        str | None,
+        typer.Option("--pages", help="Optional 1-based page filter (e.g. '1-3,5')."),
+    ] = None,
 ) -> None:
     """Run deterministic pre-flight inspection (scanned check & Tier-1 language check)."""
     service = _get_service()
@@ -148,6 +164,8 @@ def inspect(
             force_translate=force,
             translate_references=translate_references,
             translate_tables=translate_tables,
+            translate_captions=translate_captions,
+            pages=pages,
         )
     except FileNotFoundError as exc:
         console.print(f"[red]Error:[/red] {exc}")
@@ -163,6 +181,8 @@ def inspect(
     table.add_row("detected_primary_lang", str(res.detected_primary_lang))
     table.add_row("target_lang_ratio", f"{res.target_lang_ratio:.2%}")
     table.add_row("needs_translation", str(res.needs_translation))
+    if pages:
+        table.add_row("pages", pages)
     if res.skip_reason:
         table.add_row("skip_reason", res.skip_reason)
     console.print(table)
@@ -171,9 +191,21 @@ def inspect(
         console.print(f"[yellow]Warning:[/yellow] {warning}")
 
 
+def _resolve_pdf_or_arxiv(source: str, config: AppConfig) -> Path:
+    arxiv_id = parse_arxiv_identifier(source)
+    if arxiv_id is not None:
+        download_dir = config.state_dir / "downloads"
+        console.print(f"Downloading arXiv paper [bold]{arxiv_id}[/bold]...")
+        return download_arxiv_pdf(arxiv_id, download_dir)
+    return Path(source)
+
+
 @app.command()
 def translate(
-    pdf_path: Annotated[Path, typer.Argument(help="Path to the academic PDF to translate.")],
+    source: Annotated[
+        str,
+        typer.Argument(help="Local PDF path or arXiv ID/URL (e.g. 1706.03762)."),
+    ],
     target_lang: Annotated[
         str, typer.Option("--target-lang", "-t", help="Target language code.")
     ] = "zh-TW",
@@ -195,19 +227,41 @@ def translate(
         bool,
         typer.Option("--translate-tables/--no-translate-tables", help="Translate table cells."),
     ] = True,
+    translate_captions: Annotated[
+        bool,
+        typer.Option(
+            "--translate-captions/--no-translate-captions",
+            help="Translate figure/table captions.",
+        ),
+    ] = True,
+    pages: Annotated[
+        str | None,
+        typer.Option("--pages", help="Optional 1-based page filter (e.g. '1-3,5')."),
+    ] = None,
     model: Annotated[
         str | None, typer.Option("--model", help="Optional Gemini model passed to `agy`.")
     ] = None,
     effort: Annotated[
         str | None, typer.Option("--effort", help="Optional reasoning effort passed to `agy`.")
     ] = None,
+    backend: Annotated[
+        BackendType,
+        typer.Option("--backend", help="Agent runtime backend: cli (default) or sdk."),
+    ] = "cli",
 ) -> None:
-    """Translate an academic PDF via the unmodified official `agy` runtime."""
+    """Translate an academic PDF or arXiv paper via unmodified `agy` or enterprise SDK."""
+    cfg = AppConfig()
+    try:
+        pdf_path = _resolve_pdf_or_arxiv(source, cfg)
+    except Exception as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
     if not pdf_path.is_file():
         console.print(f"[red]Error:[/red] PDF file not found: {pdf_path}")
         raise typer.Exit(1)
 
-    runner = _get_runner()
+    runner = _get_runner() if backend == "cli" else _get_runner(backend)
     prompt = build_translation_prompt(
         pdf_path=pdf_path,
         target_lang=target_lang,
@@ -216,6 +270,8 @@ def translate(
         force_translate=force,
         translate_references=translate_references,
         translate_tables=translate_tables,
+        translate_captions=translate_captions,
+        pages=pages,
     )
     code = _execute_agy_with_progress(
         runner=runner,
@@ -228,12 +284,318 @@ def translate(
         raise typer.Exit(code)
 
 
+@app.command()
+def arxiv(
+    identifier: Annotated[
+        str,
+        typer.Argument(
+            help="arXiv identifier or URL (e.g. 1706.03762 or https://arxiv.org/abs/1706.03762)."
+        ),
+    ],
+    target_lang: Annotated[
+        str, typer.Option("--target-lang", "-t", help="Target language code.")
+    ] = "zh-TW",
+    output_mode: Annotated[
+        OutputMode,
+        typer.Option("--output-mode", "-m", help="Output mode: mono, bilingual, or both."),
+    ] = "bilingual",
+    output_dir: Annotated[
+        Path | None, typer.Option("--output-dir", "-o", help="Directory for output PDFs.")
+    ] = None,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Translate even if paper is already in target language."),
+    ] = False,
+    translate_references: Annotated[
+        bool, typer.Option("--translate-references", help="Also translate References section.")
+    ] = False,
+    translate_tables: Annotated[
+        bool,
+        typer.Option("--translate-tables/--no-translate-tables", help="Translate table cells."),
+    ] = True,
+    translate_captions: Annotated[
+        bool,
+        typer.Option(
+            "--translate-captions/--no-translate-captions",
+            help="Translate figure/table captions.",
+        ),
+    ] = True,
+    pages: Annotated[
+        str | None,
+        typer.Option("--pages", help="Optional 1-based page filter (e.g. '1-3,5')."),
+    ] = None,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Optional Gemini model passed to `agy`.")
+    ] = None,
+    effort: Annotated[
+        str | None, typer.Option("--effort", help="Optional reasoning effort passed to `agy`.")
+    ] = None,
+    backend: Annotated[
+        BackendType,
+        typer.Option("--backend", help="Agent runtime backend: cli (default) or sdk."),
+    ] = "cli",
+) -> None:
+    """Download an arXiv paper PDF directly and translate it."""
+    if parse_arxiv_identifier(identifier) is None:
+        console.print(f"[red]Error:[/red] Invalid arXiv identifier or URL: {identifier}")
+        raise typer.Exit(1)
+    translate(
+        source=identifier,
+        target_lang=target_lang,
+        output_mode=output_mode,
+        output_dir=output_dir,
+        force=force,
+        translate_references=translate_references,
+        translate_tables=translate_tables,
+        translate_captions=translate_captions,
+        pages=pages,
+        model=model,
+        effort=effort,
+        backend=backend,
+    )
+
+
+@app.command()
+def batch(
+    folder: Annotated[Path, typer.Argument(help="Directory containing academic PDFs.")],
+    target_lang: Annotated[
+        str, typer.Option("--target-lang", "-t", help="Target language code.")
+    ] = "zh-TW",
+    output_mode: Annotated[
+        OutputMode,
+        typer.Option("--output-mode", "-m", help="Output mode: mono, bilingual, or both."),
+    ] = "bilingual",
+    output_dir: Annotated[
+        Path | None, typer.Option("--output-dir", "-o", help="Shared output directory.")
+    ] = None,
+    recursive: Annotated[
+        bool, typer.Option("--recursive", "-r", help="Recursively discover PDFs.")
+    ] = False,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="Translate even if papers are already in target language."),
+    ] = False,
+    translate_references: Annotated[
+        bool, typer.Option("--translate-references", help="Also translate References section.")
+    ] = False,
+    translate_tables: Annotated[
+        bool,
+        typer.Option("--translate-tables/--no-translate-tables", help="Translate table cells."),
+    ] = True,
+    translate_captions: Annotated[
+        bool,
+        typer.Option(
+            "--translate-captions/--no-translate-captions",
+            help="Translate figure/table captions.",
+        ),
+    ] = True,
+    pages: Annotated[
+        str | None,
+        typer.Option("--pages", help="Optional 1-based page filter (e.g. '1-3,5')."),
+    ] = None,
+    continue_on_error: Annotated[
+        bool,
+        typer.Option("--continue-on-error", help="Continue remaining PDFs on non-quota failures."),
+    ] = False,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Optional Gemini model passed to `agy`.")
+    ] = None,
+    effort: Annotated[
+        str | None, typer.Option("--effort", help="Optional reasoning effort passed to `agy`.")
+    ] = None,
+    backend: Annotated[
+        BackendType,
+        typer.Option("--backend", help="Agent runtime backend: cli (default) or sdk."),
+    ] = "cli",
+) -> None:
+    """Translate all PDFs in a folder sequentially with pre-flight skip & quota halt."""
+    if not folder.is_dir():
+        console.print(f"[red]Error:[/red] Folder not found: {folder}")
+        raise typer.Exit(1)
+
+    service = _get_service()
+    runner = _get_runner() if backend == "cli" else _get_runner(backend)
+    if not runner.is_agy_available():
+        console.print("[red]Error:[/red] Selected runner backend is unavailable.")
+        raise typer.Exit(1)
+
+    ensure_fn = getattr(runner, "ensure_mcp_registered", None)
+    if callable(ensure_fn):
+        ensure_fn()
+
+    summary = run_batch_folder(
+        folder=folder,
+        service=service,
+        runner=runner,
+        target_lang=target_lang,
+        output_mode=output_mode,
+        output_dir=output_dir,
+        recursive=recursive,
+        force_translate=force,
+        translate_references=translate_references,
+        translate_tables=translate_tables,
+        translate_captions=translate_captions,
+        pages=pages,
+        continue_on_error=continue_on_error,
+        model=model,
+        effort=effort,
+    )
+
+    table = Table(title=f"Batch Summary ({summary.total} PDFs)")
+    table.add_column("PDF", style="cyan")
+    table.add_column("Job ID")
+    table.add_column("Outcome")
+    table.add_column("Reason")
+    for item in summary.items:
+        table.add_row(
+            Path(item.pdf_path).name,
+            item.job_id or "-",
+            item.outcome,
+            item.reason or "-",
+        )
+    console.print(table)
+    if summary.failed > 0:
+        raise typer.Exit(1)
+
+
+@zotero_app.command("list")
+def zotero_list(
+    query: Annotated[str | None, typer.Option("--query", "-q", help="Filter by title/key.")] = None,
+    collection: Annotated[
+        str | None, typer.Option("--collection", "-c", help="Filter by collection name.")
+    ] = None,
+    tag: Annotated[str | None, typer.Option("--tag", help="Filter by tag name.")] = None,
+    limit: Annotated[int, typer.Option("--limit", help="Max attachments to display.")] = 30,
+    zotero_dir: Annotated[
+        Path | None, typer.Option("--zotero-dir", help="Override Zotero data directory.")
+    ] = None,
+) -> None:
+    """List local Zotero PDF attachments matching optional filters."""
+    lib = ZoteroLibrary(zotero_dir)
+    try:
+        items = lib.list_pdf_attachments(query=query, collection=collection, tag=tag, limit=limit)
+    except FileNotFoundError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+    if not items:
+        console.print("No matching Zotero PDF attachments found.")
+        return
+
+    table = Table(title=f"Zotero PDF Attachments ({len(items)})")
+    table.add_column("Key", style="cyan")
+    table.add_column("Title")
+    table.add_column("File")
+    table.add_column("Collections")
+    for att in items:
+        table.add_row(
+            att.item_key,
+            att.parent_title[:55],
+            att.filename,
+            ", ".join(att.collections) or "-",
+        )
+    console.print(table)
+
+
+@zotero_app.command("translate")
+def zotero_translate(
+    key: Annotated[str | None, typer.Option("--key", "-k", help="Zotero item key.")] = None,
+    query: Annotated[str | None, typer.Option("--query", "-q", help="Filter by title.")] = None,
+    collection: Annotated[
+        str | None, typer.Option("--collection", "-c", help="Filter by collection.")
+    ] = None,
+    tag: Annotated[str | None, typer.Option("--tag", help="Filter by tag.")] = None,
+    target_lang: Annotated[
+        str, typer.Option("--target-lang", "-t", help="Target language code.")
+    ] = "zh-TW",
+    output_mode: Annotated[
+        OutputMode,
+        typer.Option("--output-mode", "-m", help="Output mode: mono, bilingual, or both."),
+    ] = "bilingual",
+    output_dir: Annotated[
+        Path | None, typer.Option("--output-dir", "-o", help="Override output directory.")
+    ] = None,
+    pages: Annotated[
+        str | None,
+        typer.Option("--pages", help="Optional 1-based page filter (e.g. '1-3,5')."),
+    ] = None,
+    zotero_dir: Annotated[
+        Path | None, typer.Option("--zotero-dir", help="Override Zotero data directory.")
+    ] = None,
+    model: Annotated[str | None, typer.Option("--model", help="Optional model.")] = None,
+    effort: Annotated[str | None, typer.Option("--effort", help="Optional effort.")] = None,
+    backend: Annotated[BackendType, typer.Option("--backend", help="cli or sdk.")] = "cli",
+) -> None:
+    """Translate the first matching Zotero PDF attachment and write sidecar metadata."""
+    lib = ZoteroLibrary(zotero_dir)
+    try:
+        items = lib.list_pdf_attachments(
+            query=key or query,
+            collection=collection,
+            tag=tag,
+            limit=20,
+        )
+    except FileNotFoundError as exc:
+        console.print(f"[red]Error:[/red] {exc}")
+        raise typer.Exit(1) from exc
+
+    if key:
+        items = [it for it in items if it.item_key.lower() == key.lower()]
+    if not items:
+        console.print("[red]Error:[/red] No matching Zotero PDF attachment found.")
+        raise typer.Exit(1)
+
+    att = items[0]
+    pdf_path = Path(att.pdf_path)
+    effective_out_dir = output_dir or (pdf_path.parent / "translated")
+    service = _get_service()
+    insp = service.inspect_pdf(
+        pdf_path=str(pdf_path),
+        target_lang=target_lang,
+        output_mode=output_mode,
+        pages=pages,
+    )
+    if not insp.needs_translation:
+        console.print(f"[yellow]Skipped:[/yellow] {insp.skip_reason}")
+        return
+
+    runner = _get_runner() if backend == "cli" else _get_runner(backend)
+    prompt = build_translation_prompt(
+        pdf_path=pdf_path,
+        target_lang=target_lang,
+        output_mode=output_mode,
+        output_dir=effective_out_dir,
+        pages=pages,
+        job_id=insp.job_id,
+    )
+    code = _execute_agy_with_progress(
+        runner=runner,
+        prompt=prompt,
+        model=model,
+        effort=effort,
+        cwd=Path.cwd(),
+    )
+    if code != 0:
+        raise typer.Exit(code)
+
+    job = service.repo.get_job(insp.job_id)
+    if job is not None and job.outputs:
+        sidecar = lib.write_translation_sidecar(
+            att,
+            job_id=insp.job_id,
+            outputs=job.outputs,
+            target_lang=target_lang,
+        )
+        console.print(f"Wrote Zotero sidecar: {sidecar}")
+
+
 def _run_resume_flow(
     job_id: str,
     *,
     output_dir: Path | None,
     model: str | None,
     effort: str | None,
+    backend: BackendType = "cli",
 ) -> None:
     service = _get_service()
     detail = service.repo.get_job_detail(job_id)
@@ -246,7 +608,7 @@ def _run_resume_flow(
         f"Resuming [bold]{job_id}[/bold] ({Path(detail.job.source_pdf_path).name}) — "
         f"{len(pending)} pending section(s)."
     )
-    runner = _get_runner()
+    runner = _get_runner() if backend == "cli" else _get_runner(backend)
     prompt = build_resume_prompt(
         job_id=job_id,
         output_mode=detail.job.output_mode,
@@ -275,9 +637,13 @@ def resume(
     effort: Annotated[
         str | None, typer.Option("--effort", help="Optional effort passed to `agy`.")
     ] = None,
+    backend: Annotated[
+        BackendType,
+        typer.Option("--backend", help="Agent runtime backend: cli (default) or sdk."),
+    ] = "cli",
 ) -> None:
     """Resume an interrupted or rate-limited translation job."""
-    _run_resume_flow(job_id, output_dir=output_dir, model=model, effort=effort)
+    _run_resume_flow(job_id, output_dir=output_dir, model=model, effort=effort, backend=backend)
 
 
 @app.command()
@@ -371,14 +737,31 @@ def mcp() -> None:
 
 
 @app.command()
-def setup() -> None:
-    """Check `agy` installation and print scoped Antigravity MCP configuration."""
+def setup(
+    register: Annotated[
+        bool,
+        typer.Option("--register", help="Automatically register agy-translate via `agy mcp add`."),
+    ] = False,
+) -> None:
+    """Check `agy` installation, optionally register MCP server, and print scoped permissions."""
     runner = _get_runner()
     agy_ok = runner.is_agy_available()
     status_line = "[green]Found on PATH[/green]" if agy_ok else "[yellow]Not found on PATH[/yellow]"
     console.print(f"Antigravity CLI (`agy`): {status_line}")
 
-    mcp_command = str(Path(sys.executable).parent / "agy-translate-mcp")
+    mcp_command = str(AgyRunner.default_mcp_binary())
+
+    if agy_ok and isinstance(runner, AgyRunner):
+        registered = runner.is_mcp_registered()
+        if register and not registered:
+            registered = runner.ensure_mcp_registered(command_path=Path(mcp_command))
+        reg_label = (
+            "[green]Registered[/green]"
+            if registered
+            else "[yellow]Not registered (run `agy-translate setup --register`)[/yellow]"
+        )
+        console.print(f"MCP Server (`agy-translate`): {reg_label}")
+
     mcp_config = {
         "mcpServers": {
             "agy-translate": {
@@ -387,21 +770,19 @@ def setup() -> None:
             }
         }
     }
-    permissions_config = {
-        "permissions": {"allow": [f"mcp__agy-translate__{name}" for name in _MCP_TOOL_NAMES]}
-    }
+    permissions_config = {"permissions": {"allow": SCOPED_ALLOW_RULES}}
 
     console.print(
         Panel(
             json.dumps(mcp_config, indent=2),
-            title="1. Register Local MCP Server in Antigravity",
+            title="1. Register Local MCP Server (`~/.gemini/config/mcp_config.json`)",
             border_style="cyan",
         )
     )
     console.print(
         Panel(
             json.dumps(permissions_config, indent=2),
-            title="2. Scoped Least-Privilege Permissions Allowlist",
+            title="2. Scoped Permissions (`~/.gemini/antigravity-cli/settings.json`)",
             border_style="green",
         )
     )
