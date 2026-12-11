@@ -208,8 +208,10 @@ def test_web_api_upload_sse_and_pdf_serving(tmp_config: AppConfig, tmp_path: Pat
 
         orig_meta = client.get(f"/api/jobs/{job_id}/pdf/original/meta")
         assert orig_meta.status_code == 200
-        assert orig_meta.json()["page_count"] >= 1
-        assert orig_meta.json()["filename"] == "web_paper.pdf"
+        meta_json = orig_meta.json()
+        assert meta_json["page_count"] >= 1
+        assert meta_json["filename"] == "web_paper.pdf"
+        assert len(meta_json["page_aspect_ratios"]) == meta_json["page_count"]
 
         page_png = client.get(f"/api/jobs/{job_id}/pdf/original/page/1?scale=1.2")
         assert page_png.status_code == 200

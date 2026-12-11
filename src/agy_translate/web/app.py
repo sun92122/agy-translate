@@ -1104,16 +1104,21 @@ def create_app(
             raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
         target_path = _resolve_pdf_path(job, variant)
 
-        def _read_meta() -> int:
+        def _read_meta() -> tuple[int, list[float]]:
             with pymupdf.open(target_path) as doc:
-                return int(doc.page_count)
+                ratios = [
+                    round(float(p.rect.width / p.rect.height), 4) if p.rect.height else 0.7727
+                    for p in doc
+                ]
+                return int(doc.page_count), ratios
 
-        page_count = await asyncio.to_thread(_read_meta)
+        page_count, aspect_ratios = await asyncio.to_thread(_read_meta)
         return {
             "job_id": job_id,
             "variant": variant,
             "filename": target_path.name,
             "page_count": page_count,
+            "page_aspect_ratios": aspect_ratios,
         }
 
     @app.get("/api/jobs/{job_id}/pdf/{variant}/page/{page_num}")
