@@ -145,11 +145,35 @@ def test_translation_cache_hits_on_identical_pdf_job(
 
 
 def test_mcp_stdio_server_has_zero_stdout_pollution(tmp_path: Path) -> None:
-    """Spawn the real MCP stdio server and verify initialize handshake produces valid JSON-RPC."""
+    """Spawn the real MCP stdio server and call tools to verify 100% clean JSON-RPC stdout."""
+    pdf_path = make_single_column_english_pdf(tmp_path / "mcp_call.pdf")
     env = dict(os.environ)
     env["AGY_TRANSLATE_HOME"] = str(tmp_path / ".agy-translate")
-    init_msg = (
-        json.dumps(
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "agy_translate.mcp_server.server"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        bufsize=1,
+    )
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+
+    def _send(msg: dict) -> None:
+        proc.stdin.write(json.dumps(msg) + "\n")  # type: ignore[union-attr]
+        proc.stdin.flush()  # type: ignore[union-attr]
+
+    def _recv() -> dict:
+        line = proc.stdout.readline()  # type: ignore[union-attr]
+        assert line, "MCP server closed stdout unexpectedly"
+        parsed = json.loads(line)
+        assert parsed["jsonrpc"] == "2.0"
+        return parsed
+
+    try:
+        _send(
             {
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -161,20 +185,46 @@ def test_mcp_stdio_server_has_zero_stdout_pollution(tmp_path: Path) -> None:
                 },
             }
         )
-        + "\n"
-    )
-    proc = subprocess.run(
-        [sys.executable, "-m", "agy_translate.mcp_server.server"],
-        input=init_msg,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        env=env,
-        check=False,
-    )
-    stdout_lines = [line for line in proc.stdout.splitlines() if line.strip()]
-    assert len(stdout_lines) >= 1
-    for line in stdout_lines:
-        parsed = json.loads(line)
-        assert parsed["jsonrpc"] == "2.0"
-    assert "Starting agy-translate MCP stdio server" in proc.stderr
+        init_reply = _recv()
+        assert init_reply["id"] == 1
+        _send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+        _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "inspect_pdf",
+                    "arguments": {"pdf_path": str(pdf_path), "target_lang": "zh-TW"},
+                },
+            }
+        )
+        insp_reply = _recv()
+        assert insp_reply["id"] == 2
+        job_id = json.loads(insp_reply["result"]["content"][0]["text"])["job_id"]
+
+        # extract_ir_and_outline invokes PyMuPDF find_tables() which must not pollute stdout.
+        _send(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "extract_ir_and_outline",
+                    "arguments": {"job_id": job_id},
+                },
+            }
+        )
+        extract_reply = _recv()
+        assert extract_reply["id"] == 3
+        outline = json.loads(extract_reply["result"]["content"][0]["text"])
+        assert outline["job_id"] == job_id
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=10)
+        stderr_out = proc.stderr.read()
+        proc.stdout.close()
+        proc.stderr.close()
+
+    assert "Starting agy-translate MCP stdio server" in stderr_out

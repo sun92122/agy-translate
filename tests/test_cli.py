@@ -29,8 +29,8 @@ def test_cli_inspect_status_and_setup(tmp_config: AppConfig, tmp_path: Path) -> 
 
     res_setup = runner.invoke(app, ["setup"])
     assert res_setup.exit_code == 0
-    assert "mcp__agy-translate__inspect_pdf" in res_setup.stdout
-    assert "mcp__agy-translate__render_translated_pdf" in res_setup.stdout
+    assert "mcp(agy-translate/inspect_pdf)" in res_setup.stdout
+    assert "mcp(agy-translate/render_translated_pdf)" in res_setup.stdout
     assert "--dangerously-skip-permissions" not in res_setup.stdout
 
 

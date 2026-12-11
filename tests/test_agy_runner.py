@@ -31,6 +31,29 @@ def test_parse_ndjson_line_variants() -> None:
     assert ev_res.event_type == "result"
     assert ev_res.message == "Completed"
 
+    # Real agy 1.5.29 nested NDJSON event formats
+    agy_init = parse_ndjson_line(
+        '{"event":"init","conversation_id":"c1","init":{"permission_mode":"request-review"}}'
+    )
+    assert agy_init is not None
+    assert agy_init.event_type == "init"
+
+    agy_step = parse_ndjson_line(
+        '{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE",'
+        '"step_type":"mcp_tool","tool_name":"inspect_pdf"}}'
+    )
+    assert agy_step is not None
+    assert agy_step.event_type == "step_update"
+    assert agy_step.step == "inspect_pdf:ACTIVE"
+
+    agy_res = parse_ndjson_line(
+        '{"event":"result","result":{"status":"SUCCESS","response":"Done!"}}'
+    )
+    assert agy_res is not None
+    assert agy_res.event_type == "result"
+    assert agy_res.message == "Done!"
+    assert agy_res.is_error is False
+
     assert parse_ndjson_line("not valid json") is None
     assert parse_ndjson_line("") is None
 
@@ -65,6 +88,9 @@ def test_build_agy_command_tos_compliance(tmp_path: Path) -> None:
     assert cmd[0] == "agy"
     assert "--output-format" in cmd
     assert "stream-json" in cmd
+    assert "--settings" in cmd
+    settings_idx = cmd.index("--settings") + 1
+    assert "mcp(agy-translate/inspect_pdf)" in cmd[settings_idx]
     assert "--dangerously-skip-permissions" not in cmd
 
     resume_prompt = build_resume_prompt(job_id="job_123", output_mode="mono")

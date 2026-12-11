@@ -186,3 +186,61 @@ def test_render_adaptive_scaling_and_cjk_spacing(tmp_path: Path) -> None:
     with pymupdf.open(bi_path) as bi_doc:
         # 2-up bilingual page is roughly 2x original width.
         assert bi_doc[0].rect.width > 1000
+
+
+def test_ieee_dropcap_ligatures_captions_and_page_filter(tmp_path: Path) -> None:
+    pdf_path = tmp_path / "ieee_multi.pdf"
+    doc = pymupdf.open()
+    p0 = doc.new_page(width=595, height=842)
+    p0.insert_htmlbox(
+        pymupdf.Rect(50, 55, 545, 95),
+        "<p>Resource-Ef\ufb01cient Systems</p>",
+        css="p { font-family: sans-serif; font-size: 18pt; }",
+    )
+    p0.insert_textbox(
+        pymupdf.Rect(45, 140, 280, 165),
+        "I. INTRODUCTION",
+        fontsize=10,
+        fontname="helv",
+    )
+    p0.insert_textbox(
+        pymupdf.Rect(45, 168, 80, 215),
+        "L",
+        fontsize=28,
+        fontname="helv",
+    )
+    p0.insert_htmlbox(
+        pymupdf.Rect(82, 168, 280, 235),
+        "<p>ARGE models require ef\ufb01cient memory scheduling across distributed servers.</p>",
+        css="p { font-family: sans-serif; font-size: 10pt; }",
+    )
+    p0.insert_textbox(
+        pymupdf.Rect(45, 250, 280, 285),
+        "Fig. 1. Architecture overview of the scheduler.",
+        fontsize=9,
+        fontname="helv",
+    )
+    p1 = doc.new_page(width=595, height=842)
+    p1.insert_textbox(
+        pymupdf.Rect(45, 80, 540, 160),
+        "II. EVALUATION\nPage two results should be skipped when pages='1' is selected.",
+        fontsize=10,
+        fontname="helv",
+    )
+    doc.save(pdf_path)
+    doc.close()
+
+    ir = extract_document_ir(
+        job_id="job_ieee",
+        pdf_path=pdf_path,
+        target_lang="zh-TW",
+        is_scanned=False,
+        translate_captions=False,
+        pages="1",
+    )
+    assert "Resource-Efficient Systems" in ir.title
+    assert any("LARGE models require efficient" in c.source_masked_text for c in ir.chunks)
+    captions = [b for b in ir.blocks if b.block_type == "caption"]
+    assert captions and captions[0].skip_reason == "captions_excluded"
+    page1_blocks = [b for b in ir.blocks if b.page_index == 1]
+    assert page1_blocks and all(not b.translatable for b in page1_blocks)
