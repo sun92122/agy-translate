@@ -6,6 +6,7 @@ from agy_translate.translatability.classifier import (
     is_heading_block,
     is_monospace_font,
     is_reference_heading,
+    normalize_ligatures,
 )
 from agy_translate.translatability.language import (
     LanguageAnalysis,
@@ -44,6 +45,7 @@ __all__ = [
     "mask_inline_patterns",
     "mask_spans",
     "normalize_lang_code",
+    "normalize_ligatures",
     "unmask_text",
     "validate_placeholders",
 ]

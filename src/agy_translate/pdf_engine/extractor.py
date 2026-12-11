@@ -24,7 +24,9 @@ from agy_translate.pdf_engine.ir import (
 from agy_translate.pdf_engine.ocr import DefaultOCRProvider, OCRProvider
 from agy_translate.translatability.classifier import (
     classify_block,
+    is_heading_block,
     is_reference_heading,
+    normalize_ligatures,
 )
 from agy_translate.translatability.language import (
     analyze_language_distribution,
@@ -40,6 +42,160 @@ from agy_translate.translatability.masking import (
 
 _SENTENCE_END_RE = re.compile(r"[.!?:。！？]\s*$")
 _LOWERCASE_START_RE = re.compile(r"^[a-z]")
+_TITLE_BOILERPLATE_RE = re.compile(
+    r"^(?:IEEE\s+TRANSACTIONS|Contents\s+lists|ScienceDirect|journal\s+homepage)",
+    re.IGNORECASE,
+)
+
+
+def parse_page_selection(pages: str | None, page_count: int) -> set[int]:
+    """Parse 1-based page ranges like '1-3,5' into 0-based page indices."""
+    if pages is None or not pages.strip():
+        return set(range(page_count))
+    if page_count <= 0:
+        return set()
+
+    selected: set[int] = set()
+    for raw_part in pages.split(","):
+        part = raw_part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            bounds = part.split("-", 1)
+            if (
+                len(bounds) != 2
+                or not bounds[0].strip().isdigit()
+                or not bounds[1].strip().isdigit()
+            ):
+                raise ValueError(f"Invalid page range '{part}' in pages='{pages}'.")
+            start_1 = int(bounds[0].strip())
+            end_1 = int(bounds[1].strip())
+            if start_1 < 1 or end_1 < start_1 or end_1 > page_count:
+                raise ValueError(f"Page range '{part}' out of bounds for {page_count}-page PDF.")
+            selected.update(range(start_1 - 1, end_1))
+        else:
+            if not part.isdigit():
+                raise ValueError(f"Invalid page number '{part}' in pages='{pages}'.")
+            page_1 = int(part)
+            if page_1 < 1 or page_1 > page_count:
+                raise ValueError(f"Page number '{part}' out of bounds for {page_count}-page PDF.")
+            selected.add(page_1 - 1)
+
+    if not selected:
+        raise ValueError(f"No valid pages parsed from pages='{pages}'.")
+    return selected
+
+
+def _union_raw_bboxes(
+    b1: tuple[float, float, float, float],
+    b2: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    return (min(b1[0], b2[0]), min(b1[1], b2[1]), max(b1[2], b2[2]), max(b1[3], b2[3]))
+
+
+def _split_ieee_dropcaps_on_page(
+    ordered_blocks: list[tuple[dict[str, Any], int]],
+    body_median_size: float,
+) -> list[tuple[dict[str, Any], int]]:
+    """Split IEEE 'I. INTRODUCTION' + drop-cap blocks and prepend drop-caps to body blocks."""
+    result: list[tuple[dict[str, Any], int]] = []
+    pending_dropcaps: dict[int, tuple[str, tuple[float, float, float, float]]] = {}
+
+    def _apply_pending(blk: dict[str, Any], col_idx: int) -> dict[str, Any]:
+        pending = pending_dropcaps.pop(col_idx, None)
+        if pending is None:
+            return blk
+        drop_char, drop_bbox = pending
+        lines = blk.get("lines", [])
+        if not lines or not lines[0].get("spans"):
+            return blk
+        new_blk = dict(blk)
+        new_lines = [dict(line) for line in lines]
+        new_spans = [dict(sp) for sp in new_lines[0]["spans"]]
+        first_txt = str(new_spans[0].get("text", ""))
+        new_spans[0]["text"] = drop_char + first_txt.lstrip()
+        new_lines[0]["spans"] = new_spans
+        new_blk["lines"] = new_lines
+        bx0, by0, bx1, by1 = blk["bbox"]
+        new_blk["bbox"] = _union_raw_bboxes(
+            (float(bx0), float(by0), float(bx1), float(by1)), drop_bbox
+        )
+        return new_blk
+
+    for blk, col_idx in ordered_blocks:
+        lines = blk.get("lines", [])
+        if not lines:
+            continue
+
+        if len(lines) == 1:
+            txt = normalize_ligatures(
+                "".join(str(sp.get("text", "")) for sp in lines[0].get("spans", []))
+            ).strip()
+            max_sz = max(
+                (float(sp.get("size", 10.0)) for sp in lines[0].get("spans", [])), default=10.0
+            )
+            if (
+                len(txt) == 1
+                and txt.isalpha()
+                and txt.isupper()
+                and body_median_size > 0
+                and max_sz >= 1.8 * body_median_size
+            ):
+                bx0, by0, bx1, by1 = blk["bbox"]
+                pending_dropcaps[col_idx] = (txt, (float(bx0), float(by0), float(bx1), float(by1)))
+                continue
+
+        if len(lines) >= 2:
+            l0_spans = lines[0].get("spans", [])
+            l1_spans = lines[1].get("spans", [])
+            l0_txt = normalize_ligatures(
+                "".join(str(sp.get("text", "")) for sp in l0_spans)
+            ).strip()
+            l1_txt = normalize_ligatures(
+                "".join(str(sp.get("text", "")) for sp in l1_spans)
+            ).strip()
+            l0_sz = max((float(sp.get("size", 10.0)) for sp in l0_spans), default=10.0)
+            l1_sz = max((float(sp.get("size", 10.0)) for sp in l1_spans), default=10.0)
+            l0_bold = any(
+                (int(sp.get("flags", 0)) & 16) or "bold" in str(sp.get("font", "")).lower()
+                for sp in l0_spans
+            )
+            l0_italic = any(
+                (int(sp.get("flags", 0)) & 2) or "italic" in str(sp.get("font", "")).lower()
+                for sp in l0_spans
+            )
+            if (
+                is_heading_block(l0_txt, l0_sz, l0_bold, body_median_size, is_italic=l0_italic)
+                and len(l1_txt) == 1
+                and l1_txt.isalpha()
+                and l1_txt.isupper()
+                and body_median_size > 0
+                and l1_sz >= 1.8 * body_median_size
+            ):
+                heading_blk = dict(blk)
+                heading_blk["lines"] = [lines[0]]
+                heading_blk["bbox"] = lines[0].get("bbox", blk["bbox"])
+                result.append((heading_blk, col_idx))
+
+                l1_box = lines[1].get("bbox", blk["bbox"])
+                drop_tuple = (
+                    float(l1_box[0]),
+                    float(l1_box[1]),
+                    float(l1_box[2]),
+                    float(l1_box[3]),
+                )
+                pending_dropcaps[col_idx] = (l1_txt, drop_tuple)
+
+                if len(lines) > 2:
+                    rest_blk = dict(blk)
+                    rest_blk["lines"] = lines[2:]
+                    rest_blk = _apply_pending(rest_blk, col_idx)
+                    result.append((rest_blk, col_idx))
+                continue
+
+        result.append((_apply_pending(blk, col_idx), col_idx))
+
+    return result
 
 
 @dataclass(frozen=True)
@@ -287,7 +443,9 @@ def extract_document_ir(
     force_translate: bool = False,
     translate_references: bool = False,
     translate_tables: bool = True,
-    section_max_chars: int = 2600,
+    translate_captions: bool = True,
+    pages: str | None = None,
+    section_max_chars: int = 4000,
     ocr_provider: OCRProvider | None = None,
 ) -> DocumentIR:
     """Extract layout-aware DocumentIR, mask placeholders, stitch paragraphs, and build sections."""
@@ -296,18 +454,26 @@ def extract_document_ir(
 
     engine_used = HybridEngineSelector.active_engine_name(is_scanned)
     blocks: list[IRBlock] = []
+    page0_height = 842.0
 
     with pymupdf.open(pdf_path) as doc:
         page_count = doc.page_count
+        selected_pages = parse_page_selection(pages, page_count)
+        filter_active = pages is not None and bool(pages.strip())
+        if page_count > 0:
+            page0_height = float(doc[0].rect.height)
         pdf_meta_title = str((doc.metadata or {}).get("title") or "").strip()
 
         if is_scanned:
             provider = ocr_provider or DefaultOCRProvider()
             blk_counter = 0
             for page_idx, page in enumerate(doc):
+                if page_idx not in selected_pages:
+                    continue
                 ocr_blocks = provider.extract_page_blocks(page, page_idx)
                 for ob in ocr_blocks:
-                    masked = mask_inline_patterns(ob.text)
+                    clean_ob = normalize_ligatures(ob.text)
+                    masked = mask_inline_patterns(clean_ob)
                     est_font = max(8.0, min(18.0, ob.bbox.height * 0.65))
                     blocks.append(
                         IRBlock(
@@ -315,7 +481,7 @@ def extract_document_ir(
                             page_index=page_idx,
                             bbox=ob.bbox,
                             block_type="paragraph",
-                            raw_text=ob.text,
+                            raw_text=clean_ob,
                             masked_text=masked.masked_text,
                             placeholders=masked.placeholders,
                             font_size=round(est_font, 2),
@@ -329,7 +495,9 @@ def extract_document_ir(
                     )
                     blk_counter += 1
         else:
-            raw_page_entries: list[tuple[int, float, dict[str, Any], int, bool]] = []
+            raw_pages_ordered: list[
+                tuple[int, float, list[tuple[dict[str, Any], int]], list[pymupdf.Rect]]
+            ] = []
             all_body_sizes: list[float] = []
 
             for page_idx, page in enumerate(doc):
@@ -349,18 +517,24 @@ def extract_document_ir(
                 ]
                 ordered_blocks = _sort_blocks_reading_order(raw_text_blocks, page_width)
 
-                for blk, col_idx in ordered_blocks:
-                    x0, y0, x1, y1 = blk["bbox"]
-                    bbox = BBox(x0=float(x0), y0=float(y0), x1=float(x1), y1=float(y1))
-                    in_table = _rect_intersects_any(bbox, table_rects)
+                for blk, _ in ordered_blocks:
                     for line in blk.get("lines", []):
                         for sp in line.get("spans", []):
                             txt = str(sp.get("text", "")).strip()
                             if len(txt) >= 3:
                                 all_body_sizes.append(float(sp.get("size", 10.0)))
-                    raw_page_entries.append((page_idx, page_height, blk, col_idx, in_table))
+                raw_pages_ordered.append((page_idx, page_height, ordered_blocks, table_rects))
 
             body_median_size = median(all_body_sizes) if all_body_sizes else 10.0
+            raw_page_entries: list[tuple[int, float, dict[str, Any], int, bool]] = []
+            for page_idx, page_height, ordered_blocks, table_rects in raw_pages_ordered:
+                split_blocks = _split_ieee_dropcaps_on_page(ordered_blocks, body_median_size)
+                for blk, col_idx in split_blocks:
+                    x0, y0, x1, y1 = blk["bbox"]
+                    bbox = BBox(x0=float(x0), y0=float(y0), x1=float(x1), y1=float(y1))
+                    in_table = _rect_intersects_any(bbox, table_rects)
+                    raw_page_entries.append((page_idx, page_height, blk, col_idx, in_table))
+
             blk_counter = 0
 
             for page_idx, page_height, blk, col_idx, in_table in raw_page_entries:
@@ -373,6 +547,7 @@ def extract_document_ir(
                 block_placeholders: list[PlaceholderRecord] = []
                 span_sizes: list[float] = []
                 bold_chars = 0
+                italic_chars = 0
                 serif_chars = 0
                 total_chars = 0
                 font_char_counts: dict[str, int] = {}
@@ -382,7 +557,7 @@ def extract_document_ir(
                     line_spans: list[SpanInfo] = []
                     raw_line_parts: list[str] = []
                     for sp in line.get("spans", []):
-                        txt = str(sp.get("text", ""))
+                        txt = normalize_ligatures(str(sp.get("text", "")))
                         if not txt:
                             continue
                         fsize = float(sp.get("size", body_median_size))
@@ -408,6 +583,8 @@ def extract_document_ir(
                             total_chars += char_len
                             if (flags & 16) or "bold" in fname.lower():
                                 bold_chars += char_len
+                            if (flags & 2) or "italic" in fname.lower():
+                                italic_chars += char_len
                             if (flags & 4) or "serif" in fname.lower() or "times" in fname.lower():
                                 serif_chars += char_len
                             font_char_counts[fname] = font_char_counts.get(fname, 0) + char_len
@@ -438,6 +615,7 @@ def extract_document_ir(
                 )
                 avg_font_size = round(median(span_sizes), 2) if span_sizes else body_median_size
                 is_bold = total_chars > 0 and (bold_chars / total_chars) >= 0.5
+                is_italic = total_chars > 0 and (italic_chars / total_chars) >= 0.5
                 is_serif = total_chars > 0 and (serif_chars / total_chars) >= 0.5
 
                 non_ws_spans = [s for s in span_models if s.text.strip()]
@@ -457,7 +635,13 @@ def extract_document_ir(
                     in_table=in_table,
                     translate_tables=translate_tables,
                     all_math_spans=all_math_spans,
+                    translate_captions=translate_captions,
+                    is_italic=is_italic,
                 )
+
+                if filter_active and page_idx not in selected_pages:
+                    translatable = False
+                    skip_reason = "page_filtered"
 
                 blocks.append(
                     IRBlock(
@@ -479,11 +663,23 @@ def extract_document_ir(
                 )
                 blk_counter += 1
 
-    # Extract title and abstract sample.
-    page0_blocks = [b for b in blocks if b.page_index == 0 and b.block_type != "header_footer"]
-    if page0_blocks:
-        title_block = max(page0_blocks[:5], key=lambda b: b.font_size)
-        title = title_block.raw_text.strip()
+    # Extract multi-line paper title and abstract sample.
+    page0_title_candidates = [
+        b
+        for b in blocks
+        if b.page_index == 0
+        and b.block_type != "header_footer"
+        and b.bbox.y0 < page0_height * 0.35
+        and not _TITLE_BOILERPLATE_RE.match(b.raw_text.strip())
+    ]
+    if page0_title_candidates:
+        max_title_size = max(b.font_size for b in page0_title_candidates)
+        title_parts = [
+            b.raw_text.strip()
+            for b in page0_title_candidates
+            if b.font_size >= max_title_size * 0.90
+        ]
+        title = " ".join(title_parts).strip()
     elif pdf_meta_title:
         title = pdf_meta_title
     else:
@@ -553,11 +749,36 @@ def extract_document_ir(
     if current_units:
         raw_sections.append((current_title, current_is_ref, current_units))
 
+    # Merge tiny headless front-matter fragments into the adjacent non-reference section.
+    merged_sections: list[
+        tuple[str, bool, list[tuple[str, list[IRBlock], str, list[PlaceholderRecord]]]]
+    ] = []
+    for sec_title, is_ref, units in raw_sections:
+        if not merged_sections:
+            merged_sections.append((sec_title, is_ref, list(units)))
+            continue
+        prev_title, prev_is_ref, prev_units = merged_sections[-1]
+        prev_chars = sum(len(u[2]) for u in prev_units)
+        curr_chars = sum(len(u[2]) for u in units)
+        prev_is_headless = prev_title == "Front Matter & Abstract" or (
+            len(prev_units) == 1 and prev_units[0][0] != "heading"
+        )
+        if (
+            not prev_is_ref
+            and not is_ref
+            and prev_is_headless
+            and prev_chars < 200
+            and prev_chars + curr_chars <= section_max_chars
+        ):
+            merged_sections[-1] = (sec_title, False, [*prev_units, *units])
+        else:
+            merged_sections.append((sec_title, is_ref, list(units)))
+
     # Split oversized non-skipped sections at section_max_chars boundary.
     balanced_sections: list[
         tuple[str, bool, list[tuple[str, list[IRBlock], str, list[PlaceholderRecord]]]]
     ] = []
-    for sec_title, is_ref, units in raw_sections:
+    for sec_title, is_ref, units in merged_sections:
         if is_ref and not translate_references:
             balanced_sections.append((sec_title, True, units))
             continue
