@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>agy-translate — Academic PDF Translator</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">agy-translate</span>
+      <span class="brand-sub">Layout-Preserving Academic PDF Translation</span>
+    </div>
+    <div id="health-pill" class="health-pill">Checking agy...</div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="card upload-card">
+        <h2>Translate Paper</h2>
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <input id="file-input" type="file" accept="application/pdf" hidden />
+          <p id="dropzone-label">Drop academic PDF here or <strong>click to browse</strong></p>
+        </div>
+
+        <div class="form-grid">
+          <label>
+            Target Language
+            <select id="target-lang">
+              <option value="zh-TW" selected>繁體中文 (zh-TW)</option>
+              <option value="zh-CN">簡體中文 (zh-CN)</option>
+              <option value="ja">日本語 (ja)</option>
+              <option value="ko">한국어 (ko)</option>
+              <option value="en">English (en)</option>
+              <option value="de">Deutsch (de)</option>
+              <option value="fr">Français (fr)</option>
+              <option value="es">Español (es)</option>
+            </select>
+          </label>
+          <label>
+            Output Mode
+            <select id="output-mode">
+              <option value="bilingual" selected>Bilingual (Side-by-Side)</option>
+              <option value="mono">Monolingual</option>
+              <option value="both">Both</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="toggles">
+          <label class="checkbox"><input type="checkbox" id="translate-tables" checked /> Translate tables</label>
+          <label class="checkbox"><input type="checkbox" id="translate-references" /> Translate references</label>
+          <label class="checkbox"><input type="checkbox" id="force-translate" /> Force translate</label>
+        </div>
+
+        <button id="start-btn" class="btn primary" disabled>Upload &amp; Translate</button>
+      </section>
+
+      <section class="card">
+        <h2>Recent Jobs</h2>
+        <ul id="jobs-list" class="jobs-list">
+          <li class="empty-note">No jobs yet.</li>
+        </ul>
+      </section>
+    </aside>
+
+    <section class="workspace">
+      <div id="empty-state" class="card empty-workspace">
+        <h3>Ready for Academic Paper Translation</h3>
+        <p>Upload a PDF on the left to run pre-flight translatability inspection, extract layout IR, build a consistent domain glossary, and render mono or side-by-side bilingual PDFs via <code>agy</code>.</p>
+      </div>
+
+      <div id="job-panel" class="job-panel hidden">
+        <div class="card summary-card">
+          <div class="summary-header">
+            <div>
+              <h2 id="job-title">Job</h2>
+              <p id="job-meta" class="muted"></p>
+            </div>
+            <div class="summary-actions">
+              <span id="status-badge" class="badge">INSPECTED</span>
+              <button id="resume-btn" class="btn secondary hidden">Resume Job</button>
+            </div>
+          </div>
+
+          <div id="warnings-box" class="alert warning hidden"></div>
+          <div id="skip-box" class="alert info hidden"></div>
+
+          <div class="metrics-row">
+            <div class="metric"><span>Pages</span><strong id="m-pages">-</strong></div>
+            <div class="metric"><span>Primary Lang</span><strong id="m-lang">-</strong></div>
+            <div class="metric"><span>Target Ratio</span><strong id="m-ratio">-</strong></div>
+            <div class="metric"><span>Engine</span><strong id="m-engine">-</strong></div>
+          </div>
+
+          <div class="progress-wrap">
+            <div class="progress-label">
+              <span>Section Progress</span>
+              <span id="progress-text">0 / 0</span>
+            </div>
+            <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+          </div>
+          <p id="activity-line" class="activity-line"></p>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>Sections</h3>
+            <div id="sections-list" class="sections-list"></div>
+          </div>
+          <div class="card">
+            <h3>Domain Glossary</h3>
+            <div class="glossary-scroll">
+              <table class="glossary-table">
+                <thead><tr><th>Source</th><th>Target</th></tr></thead>
+                <tbody id="glossary-body"><tr><td colspan="2" class="muted">Pending extraction...</td></tr></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="card preview-card">
+          <div class="preview-header">
+            <h3>Dual-Pane PDF Preview</h3>
+            <div class="preview-controls">
+              <button id="view-bilingual" class="btn small">Show Bilingual</button>
+              <button id="view-mono" class="btn small">Show Monolingual</button>
+              <a id="dl-bilingual" class="btn small hidden" download>Download Bilingual</a>
+              <a id="dl-mono" class="btn small hidden" download>Download Mono</a>
+            </div>
+          </div>
+          <div class="pdf-panes">
+            <div class="pane">
+              <div class="pane-title">Original PDF</div>
+              <iframe id="frame-original" title="Original PDF"></iframe>
+            </div>
+            <div class="pane">
+              <div id="right-pane-title" class="pane-title">Translated PDF</div>
+              <iframe id="frame-translated" title="Translated PDF"></iframe>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
