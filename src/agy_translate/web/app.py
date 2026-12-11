@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
+import pymupdf
 from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,7 +26,13 @@ from agy_translate.agy_runner import (
 )
 from agy_translate.config import AppConfig
 from agy_translate.mcp_server.tools import TranslationService
-from agy_translate.models import JobDetailResponse, JobStatus, JobTelemetry, OutputMode
+from agy_translate.models import (
+    JobDetailResponse,
+    JobRecord,
+    JobStatus,
+    JobTelemetry,
+    OutputMode,
+)
 from agy_translate.sdk_runner import RunnerProtocol
 from agy_translate.workflows.arxiv import download_arxiv_pdf, parse_arxiv_identifier
 
@@ -1054,12 +1061,7 @@ def create_app(
 
         return StreamingResponse(_event_generator(), media_type="text/event-stream")
 
-    @app.get("/api/jobs/{job_id}/pdf/{variant}")
-    async def get_pdf(job_id: str, variant: str) -> FileResponse:
-        job = service.repo.get_job(job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
-
+    def _resolve_pdf_path(job: JobRecord, variant: str) -> Path:
         if variant == "original":
             target_path = Path(job.source_pdf_path)
         elif variant == "mono":
@@ -1079,6 +1081,75 @@ def create_app(
             raise HTTPException(
                 status_code=404, detail=f"PDF file missing on disk: {target_path.name}"
             )
-        return FileResponse(target_path, media_type="application/pdf", filename=target_path.name)
+        return target_path
+
+    @app.get("/api/jobs/{job_id}/pdf/{variant}")
+    async def get_pdf(job_id: str, variant: str, download: bool = False) -> FileResponse:
+        job = service.repo.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        target_path = _resolve_pdf_path(job, variant)
+        disposition = "attachment" if download else "inline"
+        return FileResponse(
+            target_path,
+            media_type="application/pdf",
+            filename=target_path.name,
+            content_disposition_type=disposition,
+        )
+
+    @app.get("/api/jobs/{job_id}/pdf/{variant}/meta")
+    async def get_pdf_meta(job_id: str, variant: str) -> dict[str, Any]:
+        job = service.repo.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        target_path = _resolve_pdf_path(job, variant)
+
+        def _read_meta() -> int:
+            with pymupdf.open(target_path) as doc:
+                return int(doc.page_count)
+
+        page_count = await asyncio.to_thread(_read_meta)
+        return {
+            "job_id": job_id,
+            "variant": variant,
+            "filename": target_path.name,
+            "page_count": page_count,
+        }
+
+    @app.get("/api/jobs/{job_id}/pdf/{variant}/page/{page_num}")
+    async def get_pdf_page_image(
+        job_id: str,
+        variant: str,
+        page_num: int,
+        scale: float = 1.5,
+    ) -> Response:
+        job = service.repo.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
+        target_path = _resolve_pdf_path(job, variant)
+        clamped_scale = max(0.5, min(3.0, float(scale)))
+
+        def _render_png() -> bytes | None:
+            with pymupdf.open(target_path) as doc:
+                if page_num < 1 or page_num > doc.page_count:
+                    return None
+                page = doc.load_page(page_num - 1)
+                pix = page.get_pixmap(
+                    matrix=pymupdf.Matrix(clamped_scale, clamped_scale),
+                    alpha=False,
+                )
+                return bytes(pix.tobytes("png"))
+
+        png_bytes = await asyncio.to_thread(_render_png)
+        if png_bytes is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Page {page_num} is out of range for {variant} PDF.",
+            )
+        return Response(
+            content=png_bytes,
+            media_type="image/png",
+            headers={"Cache-Control": "private, max-age=3600"},
+        )
 
     return app

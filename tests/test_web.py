@@ -125,6 +125,11 @@ def test_web_api_upload_sse_and_pdf_serving(tmp_config: AppConfig, tmp_path: Pat
         home = client.get("/")
         assert home.status_code == 200
         assert "agy-translate" in home.text
+        assert "/static/i18n.js" in home.text
+
+        i18n_js = client.get("/static/i18n.js")
+        assert i18n_js.status_code == 200
+        assert "detectBrowserLocale" in i18n_js.text
 
         health = client.get("/api/health")
         assert health.status_code == 200
@@ -190,10 +195,29 @@ def test_web_api_upload_sse_and_pdf_serving(tmp_config: AppConfig, tmp_path: Pat
         orig_pdf = client.get(f"/api/jobs/{job_id}/pdf/original")
         assert orig_pdf.status_code == 200
         assert orig_pdf.headers["content-type"] == "application/pdf"
+        assert orig_pdf.headers["content-disposition"].startswith("inline")
 
         bi_pdf = client.get(f"/api/jobs/{job_id}/pdf/bilingual")
         assert bi_pdf.status_code == 200
         assert bi_pdf.headers["content-type"] == "application/pdf"
+        assert bi_pdf.headers["content-disposition"].startswith("inline")
+
+        bi_download = client.get(f"/api/jobs/{job_id}/pdf/bilingual?download=true")
+        assert bi_download.status_code == 200
+        assert bi_download.headers["content-disposition"].startswith("attachment")
+
+        orig_meta = client.get(f"/api/jobs/{job_id}/pdf/original/meta")
+        assert orig_meta.status_code == 200
+        assert orig_meta.json()["page_count"] >= 1
+        assert orig_meta.json()["filename"] == "web_paper.pdf"
+
+        page_png = client.get(f"/api/jobs/{job_id}/pdf/original/page/1?scale=1.2")
+        assert page_png.status_code == 200
+        assert page_png.headers["content-type"] == "image/png"
+        assert page_png.content.startswith(b"\x89PNG")
+
+        bad_page = client.get(f"/api/jobs/{job_id}/pdf/original/page/999")
+        assert bad_page.status_code == 404
 
         missing_mono = client.get(f"/api/jobs/{job_id}/pdf/mono")
         assert missing_mono.status_code == 404
