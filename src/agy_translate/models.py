@@ -17,6 +17,7 @@ JobStatus = Literal[
     "SKIPPED",
     "FAILED",
     "RATE_LIMITED",
+    "CANCELLED",
 ]
 
 
@@ -177,6 +178,35 @@ class RenderTranslatedPdfOutput(BaseModel):
     stats: RenderStats
 
 
+class JobTelemetry(BaseModel):
+    """Persisted runtime telemetry captured from `agy` stream-json events."""
+
+    conversation_id: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    current_stage: str | None = None
+    active_section_id: str | None = None
+    tool_calls_count: int = 0
+    duration_seconds: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    thinking_tokens: int = 0
+    cache_read_tokens: int = 0
+    total_tokens: int = 0
+
+
+class SectionChunkDetail(BaseModel):
+    """Detailed source and translated view for one chunk inside a section."""
+
+    chunk_id: str
+    block_type: str
+    source_masked_text: str
+    placeholders: list[str] = Field(default_factory=list)
+    action: str | None = None
+    translated_text: str | None = None
+    from_cache: bool = False
+
+
 class JobRecord(BaseModel):
     """Persisted job metadata record."""
 
@@ -203,6 +233,7 @@ class JobRecord(BaseModel):
     status: JobStatus
     outputs: dict[str, str] = Field(default_factory=dict)
     stats: RenderStats | None = None
+    telemetry: JobTelemetry = Field(default_factory=JobTelemetry)
     error_message: str | None = None
     created_at: str
     updated_at: str

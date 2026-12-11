@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     status TEXT NOT NULL,
     outputs_json TEXT,
     stats_json TEXT,
+    telemetry_json TEXT,
     error_message TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -115,6 +116,8 @@ class Database:
                 )
             if "pages" not in cols:
                 conn.execute("ALTER TABLE jobs ADD COLUMN pages TEXT")
+            if "telemetry_json" not in cols:
+                conn.execute("ALTER TABLE jobs ADD COLUMN telemetry_json TEXT")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:

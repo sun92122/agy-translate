@@ -13,8 +13,10 @@ from agy_translate.models import (
     JobDetailResponse,
     JobRecord,
     JobStatus,
+    JobTelemetry,
     OutputMode,
     RenderStats,
+    SectionChunkDetail,
     SectionStatus,
     SectionSummary,
 )
@@ -67,6 +69,11 @@ class JobRepository:
         outputs_raw = json.loads(row["outputs_json"]) if row["outputs_json"] else {}
         stats_raw = json.loads(row["stats_json"]) if row["stats_json"] else None
         col_names = set(row.keys())
+        telemetry_raw = (
+            json.loads(row["telemetry_json"])
+            if "telemetry_json" in col_names and row["telemetry_json"]
+            else None
+        )
         return JobRecord(
             job_id=row["job_id"],
             source_pdf_path=row["source_pdf_path"],
@@ -93,6 +100,9 @@ class JobRepository:
             status=row["status"],
             outputs=outputs_raw,
             stats=RenderStats.model_validate(stats_raw) if stats_raw else None,
+            telemetry=(
+                JobTelemetry.model_validate(telemetry_raw) if telemetry_raw else JobTelemetry()
+            ),
             error_message=row["error_message"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -219,6 +229,24 @@ class JobRepository:
                 """,
                 (status, error_message, _utc_now_iso(), job_id),
             )
+
+    def update_job_telemetry(self, job_id: str, telemetry: JobTelemetry) -> None:
+        """Persist updated `agy` runtime telemetry for a job."""
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE jobs
+                SET telemetry_json = ?, updated_at = ?
+                WHERE job_id = ?
+                """,
+                (telemetry.model_dump_json(), _utc_now_iso(), job_id),
+            )
+
+    def delete_job(self, job_id: str) -> bool:
+        """Delete a job and its cascaded sections, chunks, and glossary."""
+        with self.db.transaction() as conn:
+            cur = conn.execute("DELETE FROM jobs WHERE job_id = ?", (job_id,))
+        return cur.rowcount > 0
 
     def update_job_outline(self, job_id: str, title: str, abstract_sample: str) -> None:
         """Persist extracted title and abstract sample."""
@@ -611,3 +639,41 @@ class JobRepository:
             elif status_key == "FAILED":
                 counts["FAILED"] = int(row["cnt"])
         return counts
+
+    def get_section_chunk_details(self, job_id: str, section_id: str) -> list[SectionChunkDetail]:
+        """Return ordered chunk details (source masked text + saved translation) for a section."""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT chunk_id, block_type, source_masked_text, placeholders_json,
+                       action, translated_text, from_cache
+                FROM chunks
+                WHERE job_id = ? AND section_id = ?
+                ORDER BY seq_order ASC
+                """,
+                (job_id, section_id),
+            ).fetchall()
+
+        details: list[SectionChunkDetail] = []
+        for row in rows:
+            raw_ph = json.loads(row["placeholders_json"]) if row["placeholders_json"] else []
+            if isinstance(raw_ph, dict):
+                placeholders = [str(k) for k in raw_ph]
+            elif isinstance(raw_ph, list):
+                placeholders = [str(item) for item in raw_ph]
+            else:
+                placeholders = []
+            details.append(
+                SectionChunkDetail(
+                    chunk_id=str(row["chunk_id"]),
+                    block_type=str(row["block_type"]),
+                    source_masked_text=str(row["source_masked_text"]),
+                    placeholders=placeholders,
+                    action=str(row["action"]) if row["action"] is not None else None,
+                    translated_text=(
+                        str(row["translated_text"]) if row["translated_text"] is not None else None
+                    ),
+                    from_cache=bool(row["from_cache"]),
+                )
+            )
+        return details
