@@ -40,6 +40,7 @@ class RunnerProtocol(Protocol):
         model: str | None = None,
         effort: str | None = None,
         cwd: Path | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> AgyRunResult:
         """Run a translation task asynchronously."""
         ...
@@ -68,8 +69,17 @@ class SdkRunner:
         model: str | None = None,
         effort: str | None = None,
         cwd: Path | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> AgyRunResult:
         """Execute a translation task using `google.antigravity.Agent`."""
+        if cancel_event is not None and cancel_event.is_set():
+            return AgyRunResult(
+                exit_code=-1,
+                status="cancelled",
+                events=[],
+                stderr="",
+                error_message="Cancelled by user",
+            )
         if not self.is_sdk_installed():
             raise RuntimeError(
                 "Enterprise SDK backend requires the optional `google-antigravity` package. "

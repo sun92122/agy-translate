@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -122,3 +124,101 @@ def test_agy_runner_executes_stream_json_subprocess(tmp_path: Path) -> None:
     assert res.status == "completed"
     assert len(seen) == 3
     assert seen[1].step == "inspect_pdf"
+
+
+def test_parse_ndjson_line_unwraps_call_mcp_tool_telemetry() -> None:
+    line = json.dumps(
+        {
+            "event": "step_update",
+            "step_update": {
+                "conversation_id": "conv-abc-123",
+                "step_index": 4,
+                "state": "DONE",
+                "step_type": "tool",
+                "tool_name": "call_mcp_tool",
+                "duration_seconds": 0.762,
+                "usage": {
+                    "input_tokens": 1200,
+                    "output_tokens": 150,
+                    "thinking_tokens": 45,
+                    "cache_read_tokens": 800,
+                    "total_tokens": 1350,
+                },
+                "tool_info": {
+                    "name": "call_mcp_tool",
+                    "parameters": {
+                        "ServerName": "agy-translate",
+                        "ToolName": "save_translated_section",
+                        "Arguments": {
+                            "job_id": "job_1",
+                            "section_id": "sec_02",
+                            "translations": [{"chunk_id": "c1"}, {"chunk_id": "c2"}],
+                        },
+                    },
+                    "output": json.dumps({"saved": True, "chunks": 2}),
+                },
+            },
+        }
+    )
+    ev = parse_ndjson_line(line)
+    assert ev is not None
+    assert ev.event_type == "step_update"
+    assert ev.conversation_id == "conv-abc-123"
+    assert ev.step_index == 4
+    assert ev.tool_name == "agy-translate/save_translated_section"
+    assert ev.step == "agy-translate/save_translated_section:DONE"
+    assert ev.tool_summary == "agy-translate/save_translated_section (sec_02, 2 chunks) -> saved"
+    assert ev.duration_seconds == 0.762
+    assert ev.usage == {
+        "input_tokens": 1200,
+        "output_tokens": 150,
+        "thinking_tokens": 45,
+        "cache_read_tokens": 800,
+        "total_tokens": 1350,
+    }
+
+
+def test_agy_runner_streams_stderr_and_supports_cancellation(tmp_path: Path) -> None:
+    fake_agy = tmp_path / "fake_agy_cancel.py"
+    fake_agy.write_text(
+        "\n".join(
+            [
+                "import json, sys, time",
+                "if '--version' in sys.argv:",
+                "    print('1.5.29')",
+                "    sys.exit(0)",
+                "print(json.dumps({'event': 'init', 'conversation_id': 'c_live'}), flush=True)",
+                "print('diagnostic warning on stderr', file=sys.stderr, flush=True)",
+                "time.sleep(10)",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    wrapper = tmp_path / "fake-agy-cancel"
+    wrapper.write_text(f'#!/bin/sh\nexec {sys.executable} {fake_agy} "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+
+    runner = AgyRunner(agy_binary=str(wrapper))
+    assert runner.get_agy_version() == "1.5.29"
+
+    async def _run_and_cancel() -> tuple[list[StreamEvent], str]:
+        cancel_ev = asyncio.Event()
+        seen: list[StreamEvent] = []
+
+        async def _on_event(ev: StreamEvent) -> None:
+            seen.append(ev)
+            if ev.event_type == "stderr":
+                cancel_ev.set()
+
+        result = await runner.run_async(
+            "Translate paper",
+            on_event=_on_event,
+            cancel_event=cancel_ev,
+        )
+        return seen, result.status
+
+    seen, outcome = asyncio.run(_run_and_cancel())
+    assert outcome == "cancelled"
+    assert any(
+        ev.event_type == "stderr" and "diagnostic warning" in (ev.message or "") for ev in seen
+    )

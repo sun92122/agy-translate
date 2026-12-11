@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import shutil
 import subprocess
 import sys
 import threading
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-RunOutcomeStatus = Literal["completed", "rate_limited", "quota_exhausted", "failed"]
+RunOutcomeStatus = Literal[
+    "completed",
+    "rate_limited",
+    "quota_exhausted",
+    "failed",
+    "cancelled",
+]
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(tz=UTC).isoformat()
+
 
 MCP_TOOL_NAMES: tuple[str, ...] = (
     "inspect_pdf",
@@ -31,6 +44,15 @@ class StreamEvent(BaseModel):
 
     event_type: str
     raw: dict[str, Any] = Field(default_factory=dict)
+    timestamp: str = Field(default_factory=_utc_now_iso)
+    conversation_id: str | None = None
+    step_index: int | None = None
+    step_type: str | None = None
+    state: str | None = None
+    tool_name: str | None = None
+    tool_summary: str | None = None
+    duration_seconds: float | None = None
+    usage: dict[str, int] | None = None
     message: str | None = None
     step: str | None = None
     is_error: bool = False
@@ -44,6 +66,118 @@ class AgyRunResult(BaseModel):
     events: list[StreamEvent] = Field(default_factory=list)
     stderr: str = ""
     error_message: str | None = None
+
+
+def _coerce_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
+def _coerce_float(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
+
+
+def _extract_usage(raw_usage: Any) -> dict[str, int] | None:
+    if not isinstance(raw_usage, dict):
+        return None
+    parsed: dict[str, int] = {}
+    for key, val in raw_usage.items():
+        coerced = _coerce_int(val)
+        if coerced is not None:
+            parsed[str(key)] = coerced
+    return parsed or None
+
+
+def _parse_json_dict(raw_text: str | None) -> dict[str, Any] | None:
+    if not raw_text:
+        return None
+    stripped = raw_text.strip()
+    if not stripped.startswith("{"):
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _build_mcp_tool_summary(
+    *,
+    tool_short: str,
+    server_name: str,
+    args: dict[str, Any],
+    output_text: str | None,
+    state: str | None,
+) -> str:
+    prefix = f"{server_name}/{tool_short}" if server_name else tool_short
+    out_data = _parse_json_dict(output_text)
+    is_done = str(state or "").upper() == "DONE"
+
+    if tool_short == "inspect_pdf":
+        if is_done and out_data:
+            pages = out_data.get("page_count")
+            lang = out_data.get("detected_language")
+            parts: list[str] = []
+            if pages is not None:
+                parts.append(f"{pages} pages")
+            if lang:
+                parts.append(f"lang={lang}")
+            if parts:
+                return f"{prefix} -> {', '.join(parts)}"
+        pdf_val = args.get("pdf_path")
+        if isinstance(pdf_val, str) and pdf_val:
+            return f"{prefix} ({Path(pdf_val).name})"
+        return prefix
+
+    if tool_short == "extract_ir_and_outline":
+        if is_done and out_data:
+            sections = out_data.get("sections")
+            if isinstance(sections, list):
+                return f"{prefix} -> {len(sections)} sections"
+        job_id = args.get("job_id")
+        return f"{prefix} ({job_id})" if job_id else prefix
+
+    if tool_short == "get_section_chunks":
+        sec_id = args.get("section_id")
+        label = f"{prefix} ({sec_id})" if sec_id else prefix
+        if is_done and out_data and isinstance(out_data.get("chunks"), list):
+            return f"{label} -> {len(out_data['chunks'])} chunks"
+        return label
+
+    if tool_short == "save_translated_section":
+        sec_id = args.get("section_id")
+        translations = args.get("translations")
+        detail_parts = [str(sec_id)] if sec_id else []
+        if isinstance(translations, list):
+            detail_parts.append(f"{len(translations)} chunks")
+        label = f"{prefix} ({', '.join(detail_parts)})" if detail_parts else prefix
+        if is_done and out_data:
+            if out_data.get("saved") or out_data.get("ok"):
+                return f"{label} -> saved"
+            if out_data.get("error"):
+                return f"{label} -> error"
+        return label
+
+    if tool_short == "render_translated_pdf":
+        mode = args.get("output_mode")
+        label = f"{prefix} ({mode})" if mode else prefix
+        if is_done and out_data and out_data.get("outputs"):
+            return f"{label} -> rendered"
+        return label
+
+    sec_or_job = args.get("section_id") or args.get("job_id")
+    return f"{prefix} ({sec_or_job})" if sec_or_job else prefix
 
 
 def parse_ndjson_line(line: str) -> StreamEvent | None:
@@ -65,24 +199,85 @@ def parse_ndjson_line(line: str) -> StreamEvent | None:
     message: str | None = None
     step: str | None = None
     is_err = False
+    conversation_id: str | None = (
+        str(payload["conversation_id"]) if payload.get("conversation_id") is not None else None
+    )
+    step_index: int | None = None
+    step_type: str | None = None
+    state: str | None = None
+    tool_name: str | None = None
+    tool_summary: str | None = None
+    duration_seconds: float | None = None
+    usage: dict[str, int] | None = None
 
-    if event_type == "step_update" and isinstance(payload.get("step_update"), dict):
+    if event_type == "init":
+        init_obj = payload.get("init")
+        if (
+            isinstance(init_obj, dict)
+            and conversation_id is None
+            and init_obj.get("conversation_id")
+        ):
+            conversation_id = str(init_obj["conversation_id"])
+    elif event_type == "step_update" and isinstance(payload.get("step_update"), dict):
         su = payload["step_update"]
-        tool_name = su.get("tool_name") or su.get("tool")
-        step_type = su.get("step_type")
-        state = su.get("state")
-        if tool_name:
-            step = f"{tool_name}:{state}" if state else str(tool_name)
+        if su.get("conversation_id") is not None:
+            conversation_id = str(su["conversation_id"])
+        step_index = _coerce_int(su.get("step_index"))
+        raw_step_type = su.get("step_type")
+        step_type = str(raw_step_type) if raw_step_type is not None else None
+        raw_state = su.get("state")
+        state = str(raw_state) if raw_state is not None else None
+        duration_seconds = _coerce_float(su.get("duration_seconds"))
+        usage = _extract_usage(su.get("usage"))
+
+        raw_tool_name = su.get("tool_name") or su.get("tool")
+        tool_info = su.get("tool_info") if isinstance(su.get("tool_info"), dict) else None
+        if raw_tool_name == "call_mcp_tool" and tool_info is not None:
+            raw_params = tool_info.get("parameters")
+            params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
+            server_name = str(params.get("ServerName") or "").strip()
+            mcp_tool = str(params.get("ToolName") or "").strip()
+            raw_args = params.get("Arguments")
+            mcp_args: dict[str, Any] = raw_args if isinstance(raw_args, dict) else {}
+            unwrapped = (
+                f"{server_name}/{mcp_tool}"
+                if server_name and mcp_tool
+                else (mcp_tool or "call_mcp_tool")
+            )
+            tool_name = unwrapped
+            step = f"{unwrapped}:{state}" if state else unwrapped
+            output_val = tool_info.get("output")
+            output_str = str(output_val) if output_val is not None else None
+            tool_summary = _build_mcp_tool_summary(
+                tool_short=mcp_tool or unwrapped,
+                server_name=server_name,
+                args=mcp_args,
+                output_text=output_str,
+                state=state,
+            )
+            if tool_info.get("error") is not None:
+                message = str(tool_info["error"])
+        elif raw_tool_name:
+            tool_name = str(raw_tool_name)
+            step = f"{tool_name}:{state}" if state else tool_name
+            tool_summary = tool_name
         elif step_type:
-            step = f"{step_type}:{state}" if state else str(step_type)
-        msg_val = su.get("text_delta") or su.get("message") or su.get("error")
-        message = str(msg_val) if msg_val is not None else None
+            step = f"{step_type}:{state}" if state else step_type
+
+        if message is None:
+            msg_val = su.get("text_delta") or su.get("message") or su.get("error")
+            message = str(msg_val) if msg_val is not None else None
         is_err = bool(su.get("is_error") or str(state or "").upper() in {"ERROR", "FAILED"})
     elif event_type == "result" and isinstance(payload.get("result"), dict):
         res = payload["result"]
+        if res.get("conversation_id") is not None:
+            conversation_id = str(res["conversation_id"])
+        duration_seconds = _coerce_float(res.get("duration_seconds"))
+        usage = _extract_usage(res.get("usage"))
         msg_val = res.get("response") or res.get("error") or res.get("message")
         message = str(msg_val) if msg_val is not None else None
         res_status = str(res.get("status") or "").upper()
+        state = res_status or None
         is_err = bool(res_status and res_status not in {"SUCCESS", "OK", "COMPLETED"})
     else:
         msg_val = payload.get("message") or payload.get("text") or payload.get("output")
@@ -98,6 +293,14 @@ def parse_ndjson_line(line: str) -> StreamEvent | None:
     return StreamEvent(
         event_type=event_type,
         raw=payload,
+        conversation_id=conversation_id,
+        step_index=step_index,
+        step_type=step_type,
+        state=state,
+        tool_name=tool_name,
+        tool_summary=tool_summary,
+        duration_seconds=duration_seconds,
+        usage=usage,
         message=message,
         step=step,
         is_error=is_err,
@@ -228,6 +431,27 @@ class AgyRunner:
         """Return True if the `agy` CLI binary is discoverable on PATH."""
         return shutil.which(self.agy_binary) is not None
 
+    def get_agy_version(self) -> str | None:
+        """Return the installed `agy --version` string if available."""
+        if not self.is_agy_available():
+            return None
+        try:
+            proc = subprocess.run(
+                [self.agy_binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        raw = proc.stdout.strip() or proc.stderr.strip()
+        if not raw:
+            return None
+        return raw.splitlines()[0].strip()
+
     @staticmethod
     def default_mcp_binary() -> Path:
         """Resolve the agy-translate-mcp binary path alongside the current Python."""
@@ -333,8 +557,18 @@ class AgyRunner:
         model: str | None = None,
         effort: str | None = None,
         cwd: Path | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> AgyRunResult:
-        """Run `agy` asynchronously, streaming NDJSON events from stdout."""
+        """Run `agy` asynchronously, streaming NDJSON stdout and stderr lines."""
+        if cancel_event is not None and cancel_event.is_set():
+            return AgyRunResult(
+                exit_code=-1,
+                status="cancelled",
+                events=[],
+                stderr="",
+                error_message="Cancelled by user",
+            )
+
         cmd = build_agy_command(prompt, agy_binary=self.agy_binary, model=model, effort=effort)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
@@ -344,6 +578,15 @@ class AgyRunner:
         )
 
         events: list[StreamEvent] = []
+        stderr_lines: list[str] = []
+        cancelled = False
+
+        async def _emit(ev: StreamEvent) -> None:
+            events.append(ev)
+            if on_event is not None:
+                maybe_coro = on_event(ev)
+                if asyncio.iscoroutine(maybe_coro):
+                    await maybe_coro
 
         async def _read_stdout() -> None:
             assert proc.stdout is not None
@@ -354,21 +597,65 @@ class AgyRunner:
                 line = line_bytes.decode("utf-8", errors="replace")
                 ev = parse_ndjson_line(line)
                 if ev is not None:
-                    events.append(ev)
-                    if on_event is not None:
-                        maybe_coro = on_event(ev)
-                        if asyncio.iscoroutine(maybe_coro):
-                            await maybe_coro
+                    await _emit(ev)
 
-        async def _read_stderr() -> str:
+        async def _read_stderr() -> None:
             assert proc.stderr is not None
-            data = await proc.stderr.read()
-            return data.decode("utf-8", errors="replace")
+            while True:
+                line_bytes = await proc.stderr.readline()
+                if not line_bytes:
+                    break
+                line = line_bytes.decode("utf-8", errors="replace")
+                stderr_lines.append(line)
+                stripped = line.rstrip("\r\n")
+                if stripped:
+                    await _emit(
+                        StreamEvent(
+                            event_type="stderr",
+                            raw={"line": stripped},
+                            message=stripped,
+                            is_error=False,
+                        )
+                    )
 
-        _, stderr_text = await asyncio.gather(_read_stdout(), _read_stderr())
-        exit_code = await proc.wait()
+        async def _watch_cancel() -> None:
+            nonlocal cancelled
+            if cancel_event is None:
+                return
+            await cancel_event.wait()
+            cancelled = True
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=3.0)
+                except TimeoutError:
+                    if proc.returncode is None:
+                        proc.kill()
+
+        cancel_task: asyncio.Task[None] | None = None
+        if cancel_event is not None:
+            cancel_task = asyncio.create_task(_watch_cancel())
+
+        try:
+            await asyncio.gather(_read_stdout(), _read_stderr())
+            exit_code = await proc.wait()
+        finally:
+            if cancel_task is not None and not cancel_task.done():
+                cancel_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await cancel_task
+
+        stderr_text = "".join(stderr_lines)
+        if cancelled:
+            return AgyRunResult(
+                exit_code=exit_code,
+                status="cancelled",
+                events=events,
+                stderr=stderr_text,
+                error_message="Cancelled by user",
+            )
+
         status, err_msg = classify_failure(exit_code, stderr_text, events)
-
         return AgyRunResult(
             exit_code=exit_code,
             status=status,
