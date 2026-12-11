@@ -608,6 +608,11 @@
                   <span id="pdf-zoom-label" class="pdf-zoom-readout tabular">Fit</span>
                   <button type="button" id="pdf-zoom-in-btn" class="btn btn-xs btn-secondary" data-i18n-aria="pdfZoomIn" data-i18n-title="pdfZoomIn" aria-label="Zoom in" title="Zoom in">+</button>
                   <button type="button" id="pdf-fit-btn" class="btn btn-xs btn-secondary" data-i18n="pdfFitWidth">Fit Width</button>
+                  <span class="toolbar-sep" aria-hidden="true"></span>
+                  <label class="checkbox-inline" id="pdf-sync-wrap">
+                    <input type="checkbox" id="pdf-sync-toggle" checked />
+                    <span data-i18n="pdfSyncScroll">Sync Scroll</span>
+                  </label>
                 </div>
 
                 <div class="download-actions">
@@ -623,7 +628,7 @@
                     <span id="left-pane-status" class="pane-hint tabular"></span>
                   </div>
                   <div class="pdf-canvas-viewport" id="viewport-left">
-                    <img id="img-left" class="pdf-page-img fit-width hidden" alt="Left PDF Page Preview" />
+                    <div id="stack-left" class="pdf-page-stack"></div>
                     <div id="placeholder-left" class="pdf-placeholder hidden"></div>
                   </div>
                 </div>
@@ -633,7 +638,7 @@
                     <span id="right-pane-status" class="pane-hint tabular">Pending render...</span>
                   </div>
                   <div class="pdf-canvas-viewport" id="viewport-right">
-                    <img id="img-right" class="pdf-page-img fit-width hidden" alt="Right PDF Page Preview" />
+                    <div id="stack-right" class="pdf-page-stack"></div>
                     <div id="placeholder-right" class="pdf-placeholder hidden"></div>
                   </div>
                 </div>

@@ -17,7 +17,12 @@ const state = {
   pdfMaxPages: 1,
   pdfZoom: 1.0,
   pdfFitWidth: true,
+  pdfSyncScroll: true,
+  pdfSyncLock: null,
   pdfMetaCache: {},
+  pdfObservers: { left: null, right: null },
+  pdfRenderedKey: { left: "", right: "" },
+  pdfStackPages: { left: 0, right: 0 },
   pdfRenderSeq: 0,
   selectedFiles: [],
   selectedSectionId: null,
@@ -493,6 +498,8 @@ async function selectJob(jobId) {
   if (isNewJob) {
     state.pdfPage = 1;
     state.pdfMaxPages = 1;
+    state.pdfRenderedKey.left = "";
+    state.pdfRenderedKey.right = "";
   }
   clearAgentStreamCard();
   el("chunk-inspector-body").innerHTML =
@@ -1044,7 +1051,7 @@ function renderGlossary(glossary) {
   });
 }
 
-/* Interactive Image-Based PDF Page Viewer (Zero Unintended Downloads) */
+/* Lazy Continuous PDF Page Stack + Dual-Pane Sync (Zero Unintended Downloads) */
 async function fetchPdfMeta(jobId, variant, signature) {
   const key = `${jobId}:${variant}:${signature}`;
   if (state.pdfMetaCache[key]) {
@@ -1059,61 +1066,245 @@ async function fetchPdfMeta(jobId, variant, signature) {
   return meta;
 }
 
-function applyZoomToImage(img) {
-  if (state.pdfFitWidth) {
-    img.classList.add("fit-width");
-    img.classList.remove("custom-zoom");
-    img.style.width = "";
-  } else {
-    img.classList.remove("fit-width");
-    img.classList.add("custom-zoom");
-    img.style.width = `${Math.round(state.pdfZoom * 100)}%`;
+function desiredRenderScale() {
+  if (state.pdfFitWidth) return 1.5;
+  return Math.min(2.5, Math.max(0.85, 1.5 * state.pdfZoom));
+}
+
+function applyZoomToStacks({ preserveScroll = true } = {}) {
+  el("pdf-zoom-label").textContent = state.pdfFitWidth
+    ? t("pdfFitWidth")
+    : `${Math.round(state.pdfZoom * 100)}%`;
+
+  const sides = ["left", "right"];
+  const savedRatios = {};
+  if (preserveScroll) {
+    sides.forEach((side) => {
+      const vp = el(`viewport-${side}`);
+      savedRatios[side] = {
+        rx: vp.scrollWidth > vp.clientWidth
+          ? vp.scrollLeft / Math.max(1, vp.scrollWidth - vp.clientWidth)
+          : 0,
+        ry: vp.scrollHeight > vp.clientHeight
+          ? vp.scrollTop / Math.max(1, vp.scrollHeight - vp.clientHeight)
+          : 0,
+      };
+    });
+  }
+
+  const stackWidth = state.pdfFitWidth ? "100%" : `${Math.round(state.pdfZoom * 100)}%`;
+  const targetScale = desiredRenderScale();
+
+  sides.forEach((side) => {
+    const stack = el(`stack-${side}`);
+    stack.style.width = stackWidth;
+    stack.querySelectorAll("img.pdf-page-img[data-loaded='1']").forEach((img) => {
+      const prevScale = parseFloat(img.dataset.scale || "1.5");
+      if (Math.abs(targetScale - prevScale) >= 0.3 && img.dataset.baseUrl) {
+        const nextUrl = `${img.dataset.baseUrl}?scale=${targetScale.toFixed(2)}`;
+        img.dataset.scale = targetScale.toFixed(2);
+        img.src = nextUrl;
+      }
+    });
+  });
+
+  if (preserveScroll) {
+    requestAnimationFrame(() => {
+      sides.forEach((side) => {
+        const vp = el(`viewport-${side}`);
+        const ratio = savedRatios[side];
+        if (!ratio) return;
+        vp.scrollLeft = ratio.rx * Math.max(0, vp.scrollWidth - vp.clientWidth);
+        vp.scrollTop = ratio.ry * Math.max(0, vp.scrollHeight - vp.clientHeight);
+      });
+    });
+  }
+}
+
+function disconnectPaneObserver(side) {
+  if (state.pdfObservers[side]) {
+    state.pdfObservers[side].disconnect();
+    state.pdfObservers[side] = null;
   }
 }
 
 function showPanePlaceholder(side, message) {
-  const img = el(`img-${side}`);
+  disconnectPaneObserver(side);
+  state.pdfRenderedKey[side] = "";
+  state.pdfStackPages[side] = 0;
+  const stack = el(`stack-${side}`);
   const ph = el(`placeholder-${side}`);
   const statusEl = el(`${side}-pane-status`);
-  img.classList.add("hidden");
-  img.removeAttribute("src");
+  stack.innerHTML = "";
+  stack.classList.add("hidden");
   ph.textContent = message;
   ph.classList.remove("hidden");
   statusEl.textContent = t("pdfPending");
 }
 
-function loadPanePageImage(side, jobId, variant, pageNum, totalPages, renderSeq) {
-  const img = el(`img-${side}`);
+function buildPdfPageStack(side, jobId, variant, meta) {
+  const renderKey = `${jobId}:${variant}:${meta.page_count}`;
+  const stack = el(`stack-${side}`);
   const ph = el(`placeholder-${side}`);
+  const viewport = el(`viewport-${side}`);
   const statusEl = el(`${side}-pane-status`);
-  const clamped = Math.max(1, Math.min(totalPages, pageNum));
-  const scale = state.pdfFitWidth ? 1.5 : Math.min(2.5, Math.max(0.75, 1.5 * state.pdfZoom));
-  const url = `/api/jobs/${jobId}/pdf/${variant}/page/${clamped}?scale=${scale.toFixed(2)}`;
 
-  statusEl.textContent = `${clamped} / ${totalPages}`;
-  ph.textContent = t("pdfLoadingPage");
-  if (img.dataset.currentUrl !== url) {
-    ph.classList.remove("hidden");
-    img.classList.add("hidden");
+  ph.classList.add("hidden");
+  stack.classList.remove("hidden");
+  state.pdfStackPages[side] = meta.page_count;
+
+  if (state.pdfRenderedKey[side] === renderKey && stack.children.length === meta.page_count) {
+    applyZoomToStacks({ preserveScroll: true });
+    updateVisiblePageIndicator(side);
+    return;
   }
 
-  img.onload = () => {
-    if (state.pdfRenderSeq !== renderSeq) return;
-    ph.classList.add("hidden");
-    img.classList.remove("hidden");
-    applyZoomToImage(img);
-  };
-  img.onerror = () => {
-    if (state.pdfRenderSeq !== renderSeq) return;
-    img.classList.add("hidden");
-    ph.textContent = t("pdfErrorRender");
-    ph.classList.remove("hidden");
-  };
+  disconnectPaneObserver(side);
+  state.pdfRenderedKey[side] = renderKey;
+  stack.innerHTML = "";
 
-  applyZoomToImage(img);
-  if (img.dataset.currentUrl !== url) {
-    img.dataset.currentUrl = url;
-    img.src = url;
+  const ratios = Array.isArray(meta.page_aspect_ratios) ? meta.page_aspect_ratios : [];
+  const scaleStr = desiredRenderScale().toFixed(2);
+
+  for (let p = 1; p <= meta.page_count; p++) {
+    const slot = document.createElement("div");
+    slot.className = "pdf-page-slot";
+    slot.dataset.page = String(p);
+    const ratio = ratios[p - 1] && ratios[p - 1] > 0.2 ? ratios[p - 1] : 0.7727;
+    slot.style.aspectRatio = String(ratio);
+
+    const badge = document.createElement("span");
+    badge.className = "pdf-page-badge tabular";
+    badge.textContent = String(p);
+
+    const loading = document.createElement("span");
+    loading.className = "pdf-page-loading";
+    loading.textContent = t("pdfLoadingPage");
+
+    const img = document.createElement("img");
+    img.className = "pdf-page-img";
+    img.alt = `Page ${p}`;
+    img.dataset.page = String(p);
+    img.dataset.baseUrl = `/api/jobs/${jobId}/pdf/${variant}/page/${p}`;
+    img.addEventListener("load", () => {
+      loading.classList.add("hidden");
+    });
+    img.addEventListener("error", () => {
+      loading.textContent = t("pdfErrorRender");
+      loading.classList.remove("hidden");
+    });
+
+    slot.appendChild(badge);
+    slot.appendChild(loading);
+    slot.appendChild(img);
+    stack.appendChild(slot);
+  }
+
+  applyZoomToStacks({ preserveScroll: false });
+  viewport.scrollTop = 0;
+  viewport.scrollLeft = 0;
+  statusEl.textContent = `1 / ${meta.page_count}`;
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      const currentScale = desiredRenderScale().toFixed(2);
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const img = entry.target.querySelector("img.pdf-page-img");
+        if (!img || img.dataset.loaded === "1") return;
+        img.dataset.loaded = "1";
+        img.dataset.scale = currentScale;
+        img.src = `${img.dataset.baseUrl}?scale=${currentScale}`;
+      });
+    },
+    {
+      root: viewport,
+      rootMargin: "600px 0px",
+      threshold: 0.01,
+    }
+  );
+
+  stack.querySelectorAll(".pdf-page-slot").forEach((slot) => observer.observe(slot));
+  state.pdfObservers[side] = observer;
+}
+
+function updateVisiblePageIndicator(side) {
+  const viewport = el(`viewport-${side}`);
+  const stack = el(`stack-${side}`);
+  const total = state.pdfStackPages[side] || 0;
+  if (!total || stack.children.length === 0) return;
+
+  const thresholdY = viewport.scrollTop + 36;
+  let visiblePage = 1;
+  for (const slot of stack.children) {
+    if (slot.offsetTop <= thresholdY) {
+      visiblePage = parseInt(slot.dataset.page || "1", 10);
+    } else {
+      break;
+    }
+  }
+  el(`${side}-pane-status`).textContent = `${visiblePage} / ${total}`;
+  if (side === "left") {
+    state.pdfPage = visiblePage;
+    el("pdf-page-input").value = String(visiblePage);
+    el("pdf-prev-btn").disabled = visiblePage <= 1;
+    el("pdf-next-btn").disabled = visiblePage >= state.pdfMaxPages;
+  }
+}
+
+function handleViewportScroll(side) {
+  updateVisiblePageIndicator(side);
+  if (state.pdfView !== "dual" || !state.pdfSyncScroll) return;
+  if (state.pdfSyncLock === side) return;
+
+  const other = side === "left" ? "right" : "left";
+  const src = el(`viewport-${side}`);
+  const dst = el(`viewport-${other}`);
+  if (!dst || dst.classList.contains("hidden")) return;
+
+  const maxSrcY = Math.max(0, src.scrollHeight - src.clientHeight);
+  const maxSrcX = Math.max(0, src.scrollWidth - src.clientWidth);
+  const ratioY = maxSrcY > 0 ? src.scrollTop / maxSrcY : 0;
+  const ratioX = maxSrcX > 0 ? src.scrollLeft / maxSrcX : 0;
+
+  state.pdfSyncLock = other;
+  dst.scrollTop = ratioY * Math.max(0, dst.scrollHeight - dst.clientHeight);
+  dst.scrollLeft = ratioX * Math.max(0, dst.scrollWidth - dst.clientWidth);
+
+  requestAnimationFrame(() => {
+    if (state.pdfSyncLock === other) {
+      state.pdfSyncLock = null;
+    }
+  });
+}
+
+function scrollPaneToPage(side, pageNum) {
+  const viewport = el(`viewport-${side}`);
+  const stack = el(`stack-${side}`);
+  const total = state.pdfStackPages[side] || 0;
+  if (!total || !stack) return;
+  const clamped = Math.max(1, Math.min(total, pageNum));
+  const slot = stack.querySelector(`.pdf-page-slot[data-page="${clamped}"]`);
+  if (!slot) return;
+  viewport.scrollTop = Math.max(0, slot.offsetTop - 8);
+}
+
+function scrollToPdfPage(pageNum) {
+  const clamped = Math.max(1, Math.min(state.pdfMaxPages, pageNum));
+  state.pdfPage = clamped;
+  el("pdf-page-input").value = String(clamped);
+  el("pdf-prev-btn").disabled = clamped <= 1;
+  el("pdf-next-btn").disabled = clamped >= state.pdfMaxPages;
+
+  if (state.pdfView === "dual" && state.pdfSyncScroll) {
+    state.pdfSyncLock = "right";
+    scrollPaneToPage("left", clamped);
+    scrollPaneToPage("right", clamped);
+    requestAnimationFrame(() => {
+      if (state.pdfSyncLock === "right") state.pdfSyncLock = null;
+    });
+  } else {
+    scrollPaneToPage("left", clamped);
   }
 }
 
@@ -1128,13 +1319,10 @@ async function renderPdfPreview(detail) {
 
   updateDownloadLinks(detail);
 
-  el("pdf-zoom-label").textContent = state.pdfFitWidth
-    ? t("pdfFitWidth")
-    : `${Math.round(state.pdfZoom * 100)}%`;
-
   const panes = el("pdf-panes");
   const paneLeft = el("pane-left");
   const paneRight = el("pane-right");
+  el("pdf-sync-wrap").classList.toggle("hidden", state.pdfView !== "dual");
 
   let leftVariant = "original";
   let rightVariant = null;
@@ -1193,21 +1381,14 @@ async function renderPdfPreview(detail) {
   el("pdf-next-btn").disabled = state.pdfPage >= maxPages;
 
   if (leftVariant && leftMeta) {
-    loadPanePageImage("left", job.job_id, leftVariant, state.pdfPage, leftMeta.page_count, renderSeq);
+    buildPdfPageStack("left", job.job_id, leftVariant, leftMeta);
   } else {
     showPanePlaceholder("left", t("pdfNotRenderedHint"));
   }
 
   if (state.pdfView === "dual") {
     if (rightVariant && rightMeta) {
-      loadPanePageImage(
-        "right",
-        job.job_id,
-        rightVariant,
-        state.pdfPage,
-        rightMeta.page_count,
-        renderSeq
-      );
+      buildPdfPageStack("right", job.job_id, rightVariant, rightMeta);
     } else {
       showPanePlaceholder("right", t("pdfNotRenderedHint"));
     }
@@ -1216,10 +1397,7 @@ async function renderPdfPreview(detail) {
 
 function stepPdfPage(delta) {
   if (!state.currentDetail) return;
-  const next = Math.max(1, Math.min(state.pdfMaxPages, state.pdfPage + delta));
-  if (next === state.pdfPage) return;
-  state.pdfPage = next;
-  renderPdfPreview(state.currentDetail);
+  scrollToPdfPage(state.pdfPage + delta);
 }
 
 function toggleTheaterMode() {
@@ -1410,24 +1588,49 @@ function setupEventListeners() {
   el("pdf-page-input").addEventListener("change", (e) => {
     const val = parseInt(e.target.value, 10);
     if (!Number.isNaN(val) && state.currentDetail) {
-      state.pdfPage = Math.max(1, Math.min(state.pdfMaxPages, val));
-      renderPdfPreview(state.currentDetail);
+      scrollToPdfPage(val);
     }
   });
   el("pdf-zoom-out-btn").addEventListener("click", () => {
     state.pdfFitWidth = false;
     state.pdfZoom = Math.max(0.5, Number((state.pdfZoom - 0.15).toFixed(2)));
-    if (state.currentDetail) renderPdfPreview(state.currentDetail);
+    applyZoomToStacks({ preserveScroll: true });
   });
   el("pdf-zoom-in-btn").addEventListener("click", () => {
     state.pdfFitWidth = false;
-    state.pdfZoom = Math.min(2.0, Number((state.pdfZoom + 0.15).toFixed(2)));
-    if (state.currentDetail) renderPdfPreview(state.currentDetail);
+    state.pdfZoom = Math.min(2.25, Number((state.pdfZoom + 0.15).toFixed(2)));
+    applyZoomToStacks({ preserveScroll: true });
   });
   el("pdf-fit-btn").addEventListener("click", () => {
     state.pdfFitWidth = true;
     state.pdfZoom = 1.0;
-    if (state.currentDetail) renderPdfPreview(state.currentDetail);
+    applyZoomToStacks({ preserveScroll: true });
+  });
+  el("pdf-sync-toggle").addEventListener("change", (e) => {
+    state.pdfSyncScroll = e.target.checked;
+    if (state.pdfSyncScroll && state.pdfView === "dual") {
+      scrollPaneToPage("right", state.pdfPage);
+    }
+  });
+  el("viewport-left").addEventListener("scroll", () => handleViewportScroll("left"), {
+    passive: true,
+  });
+  el("viewport-right").addEventListener("scroll", () => handleViewportScroll("right"), {
+    passive: true,
+  });
+  ["viewport-left", "viewport-right"].forEach((vpId) => {
+    el(vpId).addEventListener(
+      "wheel",
+      (e) => {
+        if (!(e.ctrlKey || e.metaKey)) return;
+        e.preventDefault();
+        state.pdfFitWidth = false;
+        const step = e.deltaY < 0 ? 0.1 : -0.1;
+        state.pdfZoom = Math.max(0.5, Math.min(2.25, Number((state.pdfZoom + step).toFixed(2))));
+        applyZoomToStacks({ preserveScroll: true });
+      },
+      { passive: false }
+    );
   });
   document.addEventListener("keydown", (e) => {
     if (state.workspaceTab !== "pdf") return;
