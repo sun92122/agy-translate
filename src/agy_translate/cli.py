@@ -797,12 +797,14 @@ def setup(
     status_line = "[green]Found on PATH[/green]" if agy_ok else "[yellow]Not found on PATH[/yellow]"
     console.print(f"Antigravity CLI (`agy`): {status_line}")
 
-    mcp_command = str(AgyRunner.default_mcp_binary())
+    mcp_cmd_parts = AgyRunner.default_mcp_command()
+    mcp_command = mcp_cmd_parts[0]
+    mcp_args = mcp_cmd_parts[1:]
 
     if agy_ok and isinstance(runner, AgyRunner):
         registered = runner.is_mcp_registered()
         if register and not registered:
-            registered = runner.ensure_mcp_registered(command_path=Path(mcp_command))
+            registered = runner.ensure_mcp_registered()
         reg_label = (
             "[green]Registered[/green]"
             if registered
@@ -814,7 +816,7 @@ def setup(
         "mcpServers": {
             "agy-translate": {
                 "command": mcp_command,
-                "args": [],
+                "args": mcp_args,
             }
         }
     }

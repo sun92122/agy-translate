@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -27,6 +28,91 @@ RunOutcomeStatus = Literal[
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=UTC).isoformat()
+
+
+def is_frozen_executable() -> bool:
+    """Return True when running inside a PyInstaller standalone executable."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def resolve_bundled_path(rel_path: str) -> Path | None:
+    """Resolve a bundled resource path inside PyInstaller `_MEIPASS` if frozen."""
+    if not is_frozen_executable():
+        return None
+    base = getattr(sys, "_MEIPASS", None)
+    if not base:
+        return None
+    candidate = Path(str(base)) / rel_path
+    return candidate if candidate.exists() else None
+
+
+def sync_bundled_skill(state_dir: Path | None = None) -> Path | None:
+    """Copy bundled `paper-translator` SKILL.md into local state dir when frozen."""
+    bundled = resolve_bundled_path("skills/paper-translator/SKILL.md")
+    if bundled is None:
+        return None
+    if state_dir is None:
+        from agy_translate.config import AppConfig
+
+        target_root = AppConfig().state_dir
+    else:
+        target_root = state_dir
+    dest = target_root / "skills" / "paper-translator" / "SKILL.md"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(bundled, dest)
+    return dest
+
+
+def resolve_skill_reference() -> str:
+    """Return workspace skill path when present, else synced bundled skill path."""
+    repo_skill = Path.cwd() / ".gemini" / "skills" / "paper-translator" / "SKILL.md"
+    if repo_skill.is_file():
+        return ".gemini/skills/paper-translator/SKILL.md"
+    synced = sync_bundled_skill()
+    if synced is not None:
+        return str(synced)
+    return ".gemini/skills/paper-translator/SKILL.md"
+
+
+def resolve_agy_binary(agy_binary: str = "agy") -> str | None:
+    """Locate `agy` on PATH or well-known OS install paths for GUI double-click launches."""
+    found = shutil.which(agy_binary)
+    if found:
+        return found
+    if agy_binary != "agy":
+        return None
+
+    home = Path.home()
+    candidates: list[Path] = []
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            candidates.extend(
+                [
+                    Path(local_app) / "Programs" / "antigravity" / "agy.exe",
+                    Path(local_app) / "antigravity" / "agy.exe",
+                ]
+            )
+        candidates.extend(
+            [
+                home / ".local" / "bin" / "agy.exe",
+                home / ".antigravity" / "bin" / "agy.exe",
+            ]
+        )
+    else:
+        candidates.extend(
+            [
+                Path("/opt/homebrew/bin/agy"),
+                Path("/usr/local/bin/agy"),
+                home / ".local" / "bin" / "agy",
+                home / ".antigravity" / "bin" / "agy",
+            ]
+        )
+
+    for candidate in candidates:
+        if candidate.is_file() and (sys.platform == "win32" or os.access(candidate, os.X_OK)):
+            return str(candidate)
+    return None
 
 
 MCP_TOOL_NAMES: tuple[str, ...] = (
@@ -358,8 +444,9 @@ def build_translation_prompt(
         else ""
     )
     pages_clause = f', pages="{pages}"' if pages else ""
+    skill_ref = resolve_skill_reference()
     return (
-        "Follow the paper-translator workflow (.gemini/skills/paper-translator/SKILL.md) "
+        f"Follow the paper-translator workflow ({skill_ref}) "
         "using the local agy-translate MCP tools "
         "(inspect_pdf, extract_ir_and_outline, get_section_chunks, "
         "save_translated_section, render_translated_pdf).\n"
@@ -389,9 +476,10 @@ def build_resume_prompt(
         if output_dir is not None
         else "default job output directory"
     )
+    skill_ref = resolve_skill_reference()
     return (
         "Resume an interrupted translation job following the paper-translator workflow "
-        "(.gemini/skills/paper-translator/SKILL.md) using the local agy-translate MCP tools.\n"
+        f"({skill_ref}) using the local agy-translate MCP tools.\n"
         f"Job ID: {job_id}\n"
         "1. Call extract_ir_and_outline(job_id) to inspect outline and section statuses.\n"
         "2. Translate ONLY PENDING or FAILED sections (skip SKIPPED and TRANSLATED).\n"
@@ -427,17 +515,22 @@ class AgyRunner:
     def __init__(self, agy_binary: str = "agy") -> None:
         self.agy_binary = agy_binary
 
+    def resolved_agy_binary(self) -> str | None:
+        """Resolve executable path for the configured `agy` binary."""
+        return resolve_agy_binary(self.agy_binary)
+
     def is_agy_available(self) -> bool:
-        """Return True if the `agy` CLI binary is discoverable on PATH."""
-        return shutil.which(self.agy_binary) is not None
+        """Return True if the `agy` CLI binary is discoverable on PATH or standard paths."""
+        return self.resolved_agy_binary() is not None
 
     def get_agy_version(self) -> str | None:
         """Return the installed `agy --version` string if available."""
-        if not self.is_agy_available():
+        resolved = self.resolved_agy_binary()
+        if resolved is None:
             return None
         try:
             proc = subprocess.run(
-                [self.agy_binary, "--version"],
+                [resolved, "--version"],
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -463,12 +556,20 @@ class AgyRunner:
             return Path(on_path).resolve()
         return candidate.resolve()
 
+    @staticmethod
+    def default_mcp_command() -> list[str]:
+        """Return the argv list needed by `agy mcp add` to start the local MCP server."""
+        if is_frozen_executable():
+            return [str(Path(sys.executable).resolve()), "mcp"]
+        return [str(AgyRunner.default_mcp_binary())]
+
     def is_mcp_registered(self, server_name: str = "agy-translate") -> bool:
         """Return True if the given MCP server name appears in `agy mcp list`."""
-        if not self.is_agy_available():
+        resolved = self.resolved_agy_binary()
+        if resolved is None:
             return False
         proc = subprocess.run(
-            [self.agy_binary, "mcp", "list"],
+            [resolved, "mcp", "list"],
             capture_output=True,
             text=True,
             timeout=15,
@@ -480,15 +581,27 @@ class AgyRunner:
         self,
         server_name: str = "agy-translate",
         command_path: Path | None = None,
+        *,
+        force: bool = False,
     ) -> bool:
-        """Register the local MCP stdio server via `agy mcp add` if not already configured."""
-        if not self.is_agy_available():
+        """Register the local MCP stdio server via `agy mcp add` if not configured."""
+        resolved = self.resolved_agy_binary()
+        if resolved is None:
             return False
-        if self.is_mcp_registered(server_name):
+        already = self.is_mcp_registered(server_name)
+        if already and not force:
             return True
-        target_cmd = command_path or self.default_mcp_binary()
+        if already and force:
+            subprocess.run(
+                [resolved, "mcp", "remove", server_name],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+        mcp_cmd = [str(command_path)] if command_path is not None else self.default_mcp_command()
         proc = subprocess.run(
-            [self.agy_binary, "mcp", "add", server_name, str(target_cmd)],
+            [resolved, "mcp", "add", server_name, *mcp_cmd],
             capture_output=True,
             text=True,
             timeout=20,
@@ -506,7 +619,8 @@ class AgyRunner:
         cwd: Path | None = None,
     ) -> AgyRunResult:
         """Run `agy` synchronously, streaming NDJSON events from stdout."""
-        cmd = build_agy_command(prompt, agy_binary=self.agy_binary, model=model, effort=effort)
+        agy_bin = self.resolved_agy_binary() or self.agy_binary
+        cmd = build_agy_command(prompt, agy_binary=agy_bin, model=model, effort=effort)
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -569,7 +683,8 @@ class AgyRunner:
                 error_message="Cancelled by user",
             )
 
-        cmd = build_agy_command(prompt, agy_binary=self.agy_binary, model=model, effort=effort)
+        agy_bin = self.resolved_agy_binary() or self.agy_binary
+        cmd = build_agy_command(prompt, agy_binary=agy_bin, model=model, effort=effort)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
