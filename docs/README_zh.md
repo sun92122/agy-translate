@@ -18,13 +18,37 @@
 - **符合 Antigravity 服務條款**：完全透過未修改的官方 `agy` CLI 搭配本機 MCP Server、`.agents/skills.json`／`.gemini/skills/paper-translator/SKILL.md` 與最小權限 `--settings` 規則（`mcp(agy-translate/<tool>)`）執行，絕不擷取 OAuth 憑證，也不把 `agy` 當成逐句 API 代理。
 - **全篇術語一致與斷點續傳**：翻譯前建立領域專有名詞詞彙表（Glossary），並透過本機 SQLite（`~/.agy-translate/state.db`）保存章節進度、遙測與翻譯快取。
 
-## 環境需求與安裝 `agy`
+## 安裝與取得方式
 
+### 方式 A：直接下載單一可執行檔（GitHub Releases — 免安裝 Python / `uv`）
+
+不需設定任何 Python 開發環境，請直接前往 [**GitHub Releases**](https://github.com/sun92122/agy-translate/releases) 下載對應作業系統的檔案：
+
+| 作業系統 | 檔案名稱 | 啟動方式 |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon `arm64`)** | `agy-translate-macos-arm64.zip` | 解壓縮後直接點擊執行 `agy-translate` |
+| **Windows (`x64`)** | `agy-translate-windows-x64.exe` | 直接雙擊執行 `agy-translate-windows-x64.exe` |
+| **Linux (`x64`)** | `agy-translate-linux-x64` | 執行 `chmod +x agy-translate-linux-x64 && ./agy-translate-linux-x64` |
+
+雙擊啟動後會自動尋找可用連接埠（預設 `http://127.0.0.1:8765`）並自動開啟瀏覽器；網頁上方內建 **Antigravity（`agy`）環境設定引導精靈**，可依照系統顯示對應安裝指令並一鍵註冊本機 MCP Server。
+
+> [!WARNING]
+> **未簽章安全性警告說明（第一次開啟必讀）**
+> 由於個人開源發布檔尚未購買 Apple Developer / Microsoft Authenticode 程式碼簽章憑證，首次開啟時系統可能會跳出安全提醒：
+> - **macOS（Gatekeeper）**：可能會顯示「*無法驗證開發者*」或「*無法打開*」。請對 `agy-translate` **按右鍵 → 打開**（若出現對話框再點選「打開」），或在終端機執行 `xattr -dr com.apple.quarantine ./agy-translate` 解除隔離屬性後再開啟。
+> - **Windows（SmartScreen）**：可能會顯示「*Windows 已保護您的電腦*」。請點擊「**其他資訊**」→「**仍要執行**」。
+> - **檔案驗證**：每次 Release 皆附帶 `SHA256SUMS.txt` 供驗證下載檔案完整性。
+
+---
+
+### 方式 B：從原始碼搭配 `uv` 執行（開發者用法）
+
+環境需求：
 - **Python** 3.11 以上（建議搭配 [`uv`](https://docs.astral.sh/uv/) 管理環境）
 - 已安裝並完成本機登入的 **Google Antigravity CLI（`agy`）**
 - macOS、Linux 或 Windows（WSL2）
 
-### 步驟 1：安裝 Google Antigravity CLI（`agy`）
+#### 步驟 1：安裝 Google Antigravity CLI（`agy`）
 
 請依作業系統安裝官方 **Google Antigravity CLI**（[antigravity.google](https://antigravity.google)）：
 
@@ -54,7 +78,7 @@ agy --version
 agy
 ```
 
-### 步驟 2：安裝 `agy-translate`
+#### 步驟 2：安裝 `agy-translate`
 
 ```bash
 git clone https://github.com/sun92122/agy-translate.git
@@ -75,7 +99,7 @@ uv sync --extra babeldoc
 uv sync --extra enterprise
 ```
 
-### 步驟 3：註冊本機 MCP Server
+#### 步驟 3：註冊本機 MCP Server
 
 執行以下指令將 `agy-translate` 註冊至 `agy`（啟動 Web UI 後亦可直接點擊右上角「**註冊 MCP**」按鈕完成）：
 

@@ -18,13 +18,37 @@ English | [繁體中文](docs/README_zh.md)
 - **Antigravity ToS-Compliant**: Runs entirely through the unmodified official `agy` CLI using a local MCP Server, `.agents/skills.json` / `.gemini/skills/paper-translator/SKILL.md`, and scoped `--settings` permissions (`mcp(agy-translate/<tool>)`)—never extracting OAuth tokens or using `agy` as a raw model proxy.
 - **Consistent Terminology & Resumable Jobs**: Builds a paper-wide glossary before translating and persists section progress, telemetry, and translation cache locally in SQLite (`~/.agy-translate/state.db`).
 
-## Prerequisites & Installing `agy`
+## Getting Started
 
+### Option A: Download Standalone Executable (GitHub Releases — Recommended for Non-Developers)
+
+No Python or `uv` setup required. Download the standalone build for your OS from [**GitHub Releases**](https://github.com/sun92122/agy-translate/releases):
+
+| Platform | Asset | How to Run |
+| :--- | :--- | :--- |
+| **macOS (Apple Silicon `arm64`)** | `agy-translate-macos-arm64.zip` | Unzip and double-click `agy-translate` |
+| **Windows (`x64`)** | `agy-translate-windows-x64.exe` | Double-click `agy-translate-windows-x64.exe` |
+| **Linux (`x64`)** | `agy-translate-linux-x64` | Run `chmod +x agy-translate-linux-x64 && ./agy-translate-linux-x64` |
+
+When launched without arguments, the executable automatically starts the local Web UI on an open port (default `http://127.0.0.1:8765`), opens your browser, and displays the **Antigravity (`agy`) Setup Guide** in the browser so you can install/verify `agy` and register the local MCP server in one click.
+
+> [!WARNING]
+> **Unsigned Binary Security Notice**
+> Release executables are not code-signed with paid Apple Developer or Microsoft Authenticode certificates:
+> - **macOS Gatekeeper**: On first launch, macOS may say *"cannot be opened because the developer cannot be verified"*. **Right-click → Open** (click *Open* again if prompted), or run `xattr -dr com.apple.quarantine ./agy-translate` in Terminal.
+> - **Windows SmartScreen**: On first launch, Windows Defender may show *"Windows protected your PC"*. Click **More info → Run anyway**.
+> - **Checksums**: You can verify any download against `SHA256SUMS.txt` attached to each GitHub Release.
+
+---
+
+### Option B: Install & Run from Source (`uv`)
+
+Prerequisites:
 - **Python** 3.11+ (managed with [`uv`](https://docs.astral.sh/uv/))
 - **Google Antigravity CLI (`agy`)** installed on `PATH` and signed in locally
 - macOS, Linux, or Windows (WSL2)
 
-### Step 1: Install Google Antigravity CLI (`agy`)
+#### 1. Install Google Antigravity CLI (`agy`)
 
 Install the official **Google Antigravity CLI** ([antigravity.google](https://antigravity.google)):
 
@@ -54,7 +78,7 @@ agy --version
 agy
 ```
 
-### Step 2: Install `agy-translate`
+#### 2. Install `agy-translate`
 
 ```bash
 git clone https://github.com/sun92122/agy-translate.git
@@ -75,9 +99,9 @@ uv sync --extra babeldoc
 uv sync --extra enterprise
 ```
 
-### Step 3: Register the Local MCP Server
+#### 3. Register the Local MCP Server
 
-Register `agy-translate` with `agy` and view the scoped `permissions.allow` ruleset (you can also click **Register MCP** directly in the Web UI top bar):
+Register `agy-translate` with `agy` and view the scoped `permissions.allow` ruleset (you can also click **Register MCP** directly in the Web UI):
 
 ```bash
 uv run agy-translate setup --register
