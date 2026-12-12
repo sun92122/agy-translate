@@ -1,0 +1,142 @@
+name: Release Standalone Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform_id: macos-arm64
+            archive_name: agy-translate-macos-arm64.zip
+          - os: windows-latest
+            platform_id: windows-x64
+            asset_name: agy-translate-windows-x64.exe
+          - os: ubuntu-latest
+            platform_id: linux-x64
+            asset_name: agy-translate-linux-x64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install project and build dependencies
+        run: uv sync --group build
+
+      - name: Build single-file executable with PyInstaller
+        run: uv run pyinstaller --clean --noconfirm packaging/agy_translate.spec
+
+      - name: Smoke test standalone executable
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            ./dist/agy-translate.exe --help >/dev/null
+          else
+            ./dist/agy-translate --help >/dev/null
+          fi
+
+      - name: Package release asset
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          if [ "${{ matrix.platform_id }}" = "macos-arm64" ]; then
+            cp dist/agy-translate release-assets/agy-translate
+            chmod +x release-assets/agy-translate
+            uv run python -c '
+          from pathlib import Path
+          Path("release-assets/QUICKSTART.txt").write_text(
+              "agy-translate (macOS Apple Silicon arm64)\n"
+              "=========================================\n"
+              "1. Double-click `agy-translate` (if macOS warns that the developer cannot be\n"
+              "   verified, Right-click -> Open, or run:\n"
+              "   xattr -dr com.apple.quarantine ./agy-translate).\n"
+              "2. Your browser will open the Web UI with a guided Antigravity Setup Wizard.\n"
+              "3. Install `agy` from https://antigravity.google if missing, then register MCP.\n",
+              encoding="utf-8",
+          )
+          '
+            (cd release-assets && zip -r "${{ matrix.archive_name }}" agy-translate QUICKSTART.txt)
+            rm release-assets/agy-translate release-assets/QUICKSTART.txt
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            cp dist/agy-translate.exe "release-assets/${{ matrix.asset_name }}"
+          else
+            cp dist/agy-translate "release-assets/${{ matrix.asset_name }}"
+            chmod +x "release-assets/${{ matrix.asset_name }}"
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: asset-${{ matrix.platform_id }}
+          path: release-assets/*
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Write release notes
+        id: notes
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          notes = """## Standalone Releases (No Python / `uv` Required)
+
+          Download the archive or binary for your system and double-click to launch **agy-translate Web UI**:
+
+          - **macOS (Apple Silicon `arm64`)**: `agy-translate-macos-arm64.zip` — unzip and double-click `agy-translate`
+          - **Windows (`x64`)**: `agy-translate-windows-x64.exe` — double-click to launch
+          - **Linux (`x64`)**: `agy-translate-linux-x64` — run `chmod +x agy-translate-linux-x64 && ./agy-translate-linux-x64`
+
+          ### First-Time Setup
+          1. Ensure the official **Google Antigravity CLI (`agy`)** is installed and signed in ([antigravity.google](https://antigravity.google)).
+          2. On launch, the Web UI opens automatically in your browser and displays a **Guided Setup Wizard** to verify `agy` and register the local MCP server in one click.
+
+          > [!WARNING]
+          > **Unsigned Binary Security Notice**
+          > These standalone executables are not code-signed with paid Apple Developer or Microsoft Authenticode certificates:
+          > - **macOS Gatekeeper**: First launch may warn *"cannot be opened because the developer cannot be verified"*. **Right-click -> Open** (twice if prompted), or run `xattr -dr com.apple.quarantine ./agy-translate` in Terminal.
+          > - **Windows SmartScreen**: First launch may show *"Windows protected your PC"*. Click **More info -> Run anyway**.
+          > - **Verify Integrity**: Compare your download against `SHA256SUMS.txt`.
+          """
+          import textwrap
+          Path("release_notes.md").write_text(textwrap.dedent(notes), encoding="utf-8")
+          PY
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          body_path: release_notes.md
+          generate_release_notes: true
