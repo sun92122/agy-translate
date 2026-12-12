@@ -91,7 +91,17 @@ Launch the local Web UI server:
 
 ```bash
 uv run agy-translate web --port 8765
+# Or launch and open browser immediately:
+uv run agy-translate web --port 8765 --open
 ```
+
+When running in an interactive terminal, single-key shortcuts are available directly in the server console (use `--no-shortcuts` to disable):
+- `o` — Open Web UI in your default browser
+- `s` — Show running jobs and recent job status table
+- `u` — Print Local / Network URLs
+- `c` — Clear console and reprint banner
+- `h` — Show shortcut help
+- `q` — Gracefully stop the server (prompts `[y/N]` confirmation and warns if jobs are active)
 
 Open **`http://127.0.0.1:8765`** in your browser:
 

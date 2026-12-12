@@ -720,14 +720,62 @@ def web(
         str, typer.Option("--host", help="Bind host for the local Web UI.")
     ] = "127.0.0.1",
     port: Annotated[int, typer.Option("--port", help="Port for the local Web UI.")] = 8765,
+    open_browser: Annotated[
+        bool,
+        typer.Option(
+            "--open/--no-open", help="Open the Web UI in your default browser on startup."
+        ),
+    ] = False,
+    shortcuts: Annotated[
+        bool,
+        typer.Option(
+            "--shortcuts/--no-shortcuts",
+            help="Enable interactive single-key terminal shortcuts when running in a TTY.",
+        ),
+    ] = True,
 ) -> None:
-    """Launch the local FastAPI Web UI with bilingual preview."""
+    """Launch the local FastAPI Web UI with interactive terminal shortcuts."""
+    import threading
+    import webbrowser
+
     import uvicorn
 
     from agy_translate.web.app import create_app
+    from agy_translate.web.terminal import (
+        KeyboardShortcutLoop,
+        WebConsoleController,
+        resolve_browser_url,
+    )
 
-    console.print(f"Starting agy-translate Web UI at [bold]http://{host}:{port}[/bold]")
-    uvicorn.run(create_app(), host=host, port=port, log_level="info")
+    fastapi_app = create_app()
+    uvicorn_config = uvicorn.Config(fastapi_app, host=host, port=port, log_level="info")
+    server = uvicorn.Server(uvicorn_config)
+
+    controller = WebConsoleController(
+        host=host,
+        port=port,
+        console=console,
+        on_quit=lambda: setattr(server, "should_exit", True),
+        get_active_jobs=lambda: int(fastapi_app.state.event_bus.active_jobs()),
+        get_recent_jobs=lambda: list(fastapi_app.state.translation_service.repo.list_jobs(limit=5)),
+    )
+    shortcut_loop = KeyboardShortcutLoop(controller)
+    interactive = shortcuts and shortcut_loop.is_interactive()
+    controller.print_banner(shortcuts_enabled=interactive)
+
+    if open_browser:
+        url = resolve_browser_url(host, port)
+        timer = threading.Timer(0.6, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
+
+    if interactive:
+        shortcut_loop.start()
+
+    try:
+        server.run()
+    finally:
+        shortcut_loop.stop()
 
 
 @app.command()

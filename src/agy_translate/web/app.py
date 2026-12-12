@@ -204,6 +204,8 @@ def create_app(
     bus = JobEventBus()
 
     app = FastAPI(title="agy-translate Web UI", version=__version__)
+    app.state.event_bus = bus
+    app.state.translation_service = service
     static_dir = Path(__file__).parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     batch_lock = asyncio.Lock()

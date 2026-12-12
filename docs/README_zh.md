@@ -91,7 +91,17 @@ uv run agy-translate setup --register
 
 ```bash
 uv run agy-translate web --port 8765
+# 或在啟動後自動開啟瀏覽器：
+uv run agy-translate web --port 8765 --open
 ```
+
+在互動式終端機啟動後，可直接輸入單鍵快捷指令控制後端（若需停用可加上 `--no-shortcuts`）：
+- `o` — 在預設瀏覽器中開啟 Web UI
+- `s` — 顯示目前執行中任務數與近期任務狀態表
+- `u` — 重新顯示本機與區域網路網址
+- `c` — 清除終端機畫面並重印橫幅
+- `h` — 顯示快捷鍵說明表
+- `q` — 帶 `[y/N]` 確認的終止指令（若有任務正在執行會主動提醒）
 
 於瀏覽器開啟 **`http://127.0.0.1:8765`**：
 
