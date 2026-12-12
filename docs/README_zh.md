@@ -2,25 +2,59 @@
 
 [English](../README.md) | 繁體中文
 
-**agy-translate** 是一款基於 **Google Antigravity Harness（`agy`）** 與 Gemini 模型的本機學術論文 PDF 翻譯工具。它能自動判斷論文或段落是否需要翻譯，並在完整保留原稿雙欄排版、數學公式、圖表與頁碼的前提下，產出單語或雙語對照 PDF。
+**agy-translate** 是一款基於 **Google Antigravity CLI（`agy`）** 與 Gemini 模型的本機學術論文 PDF 翻譯工作室。它能自動判斷論文或段落是否需要翻譯，並在完整保留原稿雙欄排版、數學公式、圖表與頁碼的前提下，產出單語與雙語對照 PDF。
 
-> **專案狀態**：已完成 Phase 1、Phase 2 與 Phase 3 全部核心與進階工作流實作，並以實機 `agy` CLI 端對端驗證（含本機 MCP Server、混合式 PDF IR 引擎與 OCR 回退、IEEE/Elsevier 論文排版強化、雙層可譯性判定、Rich CLI、SQLite 斷點續傳／翻譯快取、本機 FastAPI Web UI、批次資料夾翻譯、arXiv 下載翻譯、Zotero 整合與選用企業級 SDK 後端）。
+> **推薦主流用法 — 本機 Web UI**：執行 `uv run agy-translate web` 即可於瀏覽器操作，支援單檔／批次拖曳上傳 PDF、arXiv 直接匯入、即時 `agy` MCP 主控台與 Token 遙測、章節遮罩檢視，以及雙欄同步捲動與縮放的 PDF 閱讀器。
 
 ## 核心特色
 
+- **本機 Web UI 工作室（主要操作介面）**：
+  - 單欄由上而下排版搭配 **淺色／深色主題**，並自動偵測 **瀏覽器預設語系**（支援 `繁體中文`、`English`、`简体中文`、`日本語`、`한국어`）。
+  - **即時 `agy` 主控台與遙測**：即時追蹤 `agy` MCP 工具呼叫、Agent 回應串流、Token 用量拆解、`stderr` 與可下載的 `.jsonl` 紀錄，並支援中途取消與斷點續傳。
+  - **連續懶載入雙欄同步 PDF 預覽**：支援左右並列「原文 | 譯文」對照、同步捲動與縮放（符合寬度／自訂倍率）、**劇院模式** 與獨立下載按鈕（預設推薦 `both` 同時產出單語與雙語 2-Up PDF）。
+  - **章節區塊檢視器與術語表**：點擊大綱即可比對 `{vN}` 遮罩原文與譯文，並可即時搜尋全篇領域術語表。
 - **混合式保留排版引擎**：保留原論文雙欄結構、IEEE 首字下沉與羅馬數字章節、Elsevier 間距標題、向量圖表、行內／獨立數學公式與頁碼對齊；遇到無文字層的掃描版 PDF 時，自動切換 **OCR 輔助覆蓋模式**（支援 `rapidocr-onnxruntime` 或本機 Tesseract）。
-- **智慧「是否需要翻譯」判定**：自動偵測文件與各章節語系（預設門檻 `>= 85%`），若內容已是目標語言則自動跳過；同時保護數學公式、程式碼區塊、URL、DOI、文獻引用（`{vN}` 佔位符），並支援參考文獻、表格、圖表說明與頁碼範圍的細部開關。
+- **智慧「是否需要翻譯」判定**：自動偵測文件與各章節語系（預設門檻 `>= 85%`），若內容已是目標語言則自動跳過；同時保護數學公式、程式碼區塊、URL、DOI、文獻引用（`{vN}` 佔位符），並提供參考文獻、表格、圖表說明與頁碼範圍細部開關。
 - **符合 Antigravity 服務條款**：完全透過未修改的官方 `agy` CLI 搭配本機 MCP Server、`.agents/skills.json`／`.gemini/skills/paper-translator/SKILL.md` 與最小權限 `--settings` 規則（`mcp(agy-translate/<tool>)`）執行，絕不擷取 OAuth 憑證，也不把 `agy` 當成逐句 API 代理。
-- **CLI 與本機 Web UI 雙入口**：同時提供終端機指令（`agy-translate`）與本機網頁介面，支援單檔與多檔拖曳上傳 PDF、arXiv ID/URL 直接抓取、SSE 即時翻譯進度顯示、領域術語表檢視與雙語並列預覽。
-- **全篇術語一致與斷點續傳**：翻譯前先建立領域專有名詞詞彙表（Glossary），並透過本機 SQLite（`~/.agy-translate/state.db`）記錄章節進度與翻譯快取，長論文遭遇額度上限或中斷時可無縫續譯。
+- **全篇術語一致與斷點續傳**：翻譯前建立領域專有名詞詞彙表（Glossary），並透過本機 SQLite（`~/.agy-translate/state.db`）保存章節進度、遙測與翻譯快取。
 
-## 環境需求
+## 環境需求與安裝 `agy`
 
-- **Python** 3.11 以上（建議搭配 `uv` 管理環境）
-- 已安裝並完成本機登入的 **Google Antigravity CLI（`agy`）**（執行 `agy` 或 `agy login`）
+- **Python** 3.11 以上（建議搭配 [`uv`](https://docs.astral.sh/uv/) 管理環境）
+- 已安裝並完成本機登入的 **Google Antigravity CLI（`agy`）**
 - macOS、Linux 或 Windows（WSL2）
 
-## 安裝方式
+### 步驟 1：安裝 Google Antigravity CLI（`agy`）
+
+請依作業系統安裝官方 **Google Antigravity CLI**（[antigravity.google](https://antigravity.google)）：
+
+- **macOS / Linux**：
+  ```bash
+  curl -fsSL https://antigravity.google/cli/install.sh | bash
+  ```
+  *（macOS 亦可透過 Homebrew Cask 安裝）*：
+  ```bash
+  brew install --cask antigravity-cli
+  ```
+
+- **Windows（PowerShell）**：
+  ```powershell
+  irm https://antigravity.google/cli/install.ps1 | iex
+  ```
+
+- **Windows（CMD）**：
+  ```cmd
+  curl -fsSL https://antigravity.google/cli/install.cmd -o install.cmd && install.cmd && del install.cmd
+  ```
+
+安裝完成後檢查版本，並於首次執行時完成 Google 帳號登入與工作區驗證：
+
+```bash
+agy --version
+agy
+```
+
+### 步驟 2：安裝 `agy-translate`
 
 ```bash
 git clone https://github.com/sun92122/agy-translate.git
@@ -41,43 +75,46 @@ uv sync --extra babeldoc
 uv sync --extra enterprise
 ```
 
-## 設定 Antigravity MCP 與最小權限
+### 步驟 3：註冊本機 MCP Server
 
-執行以下指令自動透過 `agy mcp add` 註冊本機 `agy-translate` MCP Server，並檢視最小權限 `permissions.allow` 規則：
+執行以下指令將 `agy-translate` 註冊至 `agy`（啟動 Web UI 後亦可直接點擊右上角「**註冊 MCP**」按鈕完成）：
 
 ```bash
 uv run agy-translate setup --register
 ```
 
-該設定只針對 `mcp(agy-translate/inspect_pdf)`、`mcp(agy-translate/extract_ir_and_outline)`、`mcp(agy-translate/get_section_chunks)`、`mcp(agy-translate/save_translated_section)` 與 `mcp(agy-translate/render_translated_pdf)` 五個工具放行，切勿在正式環境使用全域略過權限檢查的旗標。
+該設定透過 `agy mcp add` 註冊，且權限僅針對五個本機工具放行（`inspect_pdf`、`extract_ir_and_outline`、`get_section_chunks`、`save_translated_section`、`render_translated_pdf`）。切勿在正式環境使用全域略過權限檢查的旗標。
 
-## 快速開始
+## 快速開始 — 本機 Web UI（推薦主流用法）
 
-### 1. 事前檢查（本機執行、不消耗翻譯額度）
+啟動本機 Web UI 伺服器：
 
 ```bash
-uv run agy-translate inspect path/to/paper.pdf --target-lang zh-TW
+uv run agy-translate web --port 8765
 ```
 
-### 2. 透過 `agy` 執行翻譯
+於瀏覽器開啟 **`http://127.0.0.1:8765`**：
+
+1. **確認連線狀態**：檢查上方狀態列是否顯示 `agy` 版本與 `MCP：已註冊`（若尚未註冊可直接點選「註冊 MCP」），並依需求切換深淺主題或介面語言。
+2. **匯入論文**：拖曳單份或多份本機 PDF 至佇列，或切換至「**arXiv ID / 網址**」直接抓取論文。
+3. **設定輸出選項**：選擇目標語言（預設 `zh-TW`）與輸出模式（預設推薦 **分別輸出單語與雙語（建議）**；展開「進階設定」可覆寫模型、推理強度、頁碼範圍與圖表／參考文獻開關）。
+4. **執行任務**：點擊「**僅預檢**」可零額度檢查文件語言與頁數；點擊「**開始翻譯**」即由 `agy` 自動完成翻譯與渲染。
+5. **監控、比對與下載**：於「**agy 即時主控台與日誌**」與「**章節內容與術語表**」追蹤進度；於「**PDF 預覽與對照**」（或**劇院模式**）左右同步滾動比較原文與譯文，最後點擊「**下載單語 PDF**」或「**下載雙語 PDF**」儲存檔案。
+
+## CLI 指令用法（自動化與批次腳本）
+
+若需批次處理資料夾或串接 Zotero 書庫，可使用終端機指令：
 
 ```bash
-# 產出左右雙語對照 PDF（預設目標語言：zh-TW）
-uv run agy-translate translate path/to/paper.pdf --target-lang zh-TW --output-mode bilingual
+# 事前預檢（本機執行、不消耗額度）
+uv run agy-translate inspect path/to/paper.pdf --target-lang zh-TW
 
-# 僅翻譯第 1–3 頁並同時輸出單語＋雙語版，略過圖表說明
+# 透過 `agy` 執行翻譯
+uv run agy-translate translate path/to/paper.pdf --target-lang zh-TW --output-mode both
 uv run agy-translate translate path/to/paper.pdf -t zh-TW -m both --pages 1-3 --no-translate-captions -o ./output
 
-# 切換至選用企業級 SDK 後端（需先執行 `uv sync --extra enterprise`）
-uv run agy-translate translate path/to/paper.pdf --backend sdk
-```
-
-### 3. arXiv 直接下載、批次資料夾與 Zotero 工作流
-
-```bash
 # 直接以 arXiv 編號或連結下載並翻譯
-uv run agy-translate arxiv 1706.03762 --target-lang zh-TW --output-mode bilingual
-uv run agy-translate translate https://arxiv.org/abs/2310.06825 -t zh-TW
+uv run agy-translate arxiv 1706.03762 --target-lang zh-TW --output-mode both
 
 # 批次翻譯整個資料夾內的論文（自動跳過已是目標語言的文件，遭遇額度上限時安全停止）
 uv run agy-translate batch ./papers --recursive --target-lang zh-TW --output-dir ./translated
@@ -85,41 +122,17 @@ uv run agy-translate batch ./papers --recursive --target-lang zh-TW --output-dir
 # 查詢並翻譯本機 Zotero 文獻庫中的 PDF 附件
 uv run agy-translate zotero list --collection "LLM-Papers"
 uv run agy-translate zotero translate --key ATTKEY01 --target-lang zh-TW
-```
 
-### 4. 查看進度與斷點續傳
-
-```bash
+# 查看任務進度與斷點續傳
 uv run agy-translate status
 uv run agy-translate --resume <job_id>
 ```
 
-### 5. 啟動本機 Web UI
+切換至選用企業級 SDK 後端（需先安裝 `--extra enterprise`）：
 
 ```bash
-uv run agy-translate web --port 8765
+uv run agy-translate translate path/to/paper.pdf --backend sdk
 ```
-
-於瀏覽器開啟 `http://127.0.0.1:8765`，即可單檔或多檔拖曳上傳 PDF、直接輸入 arXiv ID/URL、設定頁碼範圍與圖表說明開關、即時監看 SSE 章節進度與術語表，並左右並列預覽原文與譯文 PDF。
-
-## 開發路線圖
-
-- **Phase 1 — 核心 MVP** *（已完成）*
-  - 本機 `agy-translate` MCP Server（5 個確定性工具）與 `paper-translator` Skill
-  - 原生數位 PDF 版面 IR 解析與自適應字級縮放重建
-  - 雙層譯性判定（文件／章節語系檢查 ＋ `{vN}` 公式佔位符保護）
-  - Typer ＋ Rich CLI 入口，支援自訂目標語言（預設 `zh-TW`）
-- **Phase 2 — 品質強化與本機 Web UI** *（已完成）*
-  - 跨欄／跨頁段落語意拼接與兩階段動態術語表（Glossary）
-  - 本機 FastAPI Web UI（拖曳上傳 PDF、SSE 即時串流、雙語並列預覽）
-  - 本機 SQLite 翻譯快取與任務斷點續傳（`--resume <job_id>`）
-- **Phase 3 — 掃描件與進階學術工作流** *（已完成）*
-  - 掃描版 PDF 自動偵測與 OCR 覆蓋回退模式
-  - 批次資料夾翻譯與 Web UI 多檔佇列
-  - arXiv ID／網址直接下載並翻譯（CLI ＋ Web UI）
-  - 參考文獻、表格、圖表說明與頁碼範圍細部翻譯開關
-  - 本機 Zotero 文獻庫查詢、翻譯與 sidecar 索引
-  - 企業級 SDK 後端切換（`google-antigravity` / `--backend sdk`）
 
 ## 相關文件
 
@@ -131,6 +144,7 @@ uv run agy-translate web --port 8765
 ## 專案與授權
 
 - **GitHub**：[https://github.com/sun92122/agy-translate](https://github.com/sun92122/agy-translate)
+- **Antigravity 官方網站**：[https://antigravity.google](https://antigravity.google)
 - **授權條款**：採用 [MIT License](../LICENSE)。
 
 > **服務條款提醒**：本工具設計用於個人本機環境搭配合法登入的官方 Antigravity CLI（`agy`）執行。請勿分享個人 Antigravity 憑證，或將個人訂閱方案部署為多人共用的線上服務。
