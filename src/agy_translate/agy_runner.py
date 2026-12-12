@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -152,6 +153,205 @@ class AgyRunResult(BaseModel):
     events: list[StreamEvent] = Field(default_factory=list)
     stderr: str = ""
     error_message: str | None = None
+
+
+class AgyModelEffortOption(BaseModel):
+    """Single reasoning-effort variant belonging to an `agy` model family."""
+
+    effort: str
+    label: str
+    model_id: str
+
+
+class AgyModelFamily(BaseModel):
+    """Logical model family parsed from `agy models`, grouping effort tiers."""
+
+    id: str
+    name: str
+    default_model_id: str
+    efforts: list[AgyModelEffortOption] = Field(default_factory=list)
+
+
+class AgyQuotaBucket(BaseModel):
+    """Single rate-limit window bucket returned by `agy usage --json`."""
+
+    id: str
+    name: str
+    window: str
+    remaining_fraction: float
+    remaining_percent: int
+    reset_time: str | None = None
+    description: str | None = None
+
+
+class AgyQuotaGroup(BaseModel):
+    """Quota group (e.g. Gemini Models, Claude and GPT models) from `agy usage`."""
+
+    name: str
+    description: str | None = None
+    buckets: list[AgyQuotaBucket] = Field(default_factory=list)
+
+
+class AgyRuntimeInfo(BaseModel):
+    """Live model catalog and account quota summary retrieved from `agy` CLI."""
+
+    agy_available: bool
+    agy_version: str | None = None
+    models: list[AgyModelFamily] = Field(default_factory=list)
+    quota_groups: list[AgyQuotaGroup] = Field(default_factory=list)
+    quota_description: str | None = None
+    fetched_at: str = Field(default_factory=_utc_now_iso)
+    error: str | None = None
+
+
+_EFFORT_ORDER: dict[str, int] = {
+    "none": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "xhigh": 4,
+    "max": 5,
+}
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_MODEL_LINE_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._:-]+)(?:\t+|\s{2,})(.+?)\s*$")
+_EFFORT_LABEL_RE = re.compile(r"\s*\((None|Low|Medium|High|XHigh|Max)\)\s*$", re.IGNORECASE)
+
+
+def parse_agy_models_output(raw_output: str) -> list[AgyModelFamily]:
+    """Parse `agy models` stdout into grouped model families with sorted effort tiers."""
+    cleaned = _ANSI_RE.sub("", raw_output)
+    families: dict[str, AgyModelFamily] = {}
+    order: list[str] = []
+
+    for segment in re.split(r"[\r\n]+", cleaned):
+        line = segment.strip()
+        if not line:
+            continue
+        match = _MODEL_LINE_RE.match(line)
+        if match is None:
+            continue
+        model_id = match.group(1).strip()
+        display_label = match.group(2).strip()
+
+        effort_match = _EFFORT_LABEL_RE.search(display_label)
+        effort_key = effort_match.group(1).lower() if effort_match else None
+        id_suffix = f"-{effort_key}" if effort_key else None
+
+        if (
+            effort_match is not None
+            and effort_key in _EFFORT_ORDER
+            and id_suffix is not None
+            and model_id.lower().endswith(id_suffix)
+        ):
+            family_id = model_id[: -len(id_suffix)]
+            family_name = display_label[: effort_match.start()].strip()
+            effort_label = effort_match.group(1)
+            if family_id not in families:
+                families[family_id] = AgyModelFamily(
+                    id=family_id,
+                    name=family_name,
+                    default_model_id=model_id,
+                    efforts=[],
+                )
+                order.append(family_id)
+            fam = families[family_id]
+            if not any(opt.model_id == model_id for opt in fam.efforts):
+                fam.efforts.append(
+                    AgyModelEffortOption(
+                        effort=effort_key,
+                        label=effort_label,
+                        model_id=model_id,
+                    )
+                )
+        else:
+            if model_id not in families:
+                families[model_id] = AgyModelFamily(
+                    id=model_id,
+                    name=display_label,
+                    default_model_id=model_id,
+                    efforts=[],
+                )
+                order.append(model_id)
+
+    result: list[AgyModelFamily] = []
+    for fid in order:
+        fam = families[fid]
+        if fam.efforts:
+            fam.efforts.sort(key=lambda opt: _EFFORT_ORDER.get(opt.effort, 99))
+            preferred = next((o.model_id for o in fam.efforts if o.effort == "medium"), None)
+            if preferred is None:
+                preferred = next((o.model_id for o in fam.efforts if o.effort == "high"), None)
+            fam.default_model_id = preferred or fam.efforts[0].model_id
+        result.append(fam)
+    return result
+
+
+def parse_agy_usage_json(raw_output: str) -> tuple[list[AgyQuotaGroup], str | None]:
+    """Parse `agy usage --json` stdout into quota groups and summary description."""
+    cleaned = _ANSI_RE.sub("", raw_output).strip()
+    start_idx = cleaned.find("{")
+    if start_idx < 0:
+        return [], None
+    try:
+        payload = json.loads(cleaned[start_idx:])
+    except json.JSONDecodeError:
+        return [], None
+    if not isinstance(payload, dict):
+        return [], None
+
+    command_obj = payload.get("command")
+    data_obj = command_obj.get("data") if isinstance(command_obj, dict) else None
+    if not isinstance(data_obj, dict):
+        return [], None
+
+    raw_desc = data_obj.get("description")
+    description = str(raw_desc) if isinstance(raw_desc, str) and raw_desc.strip() else None
+
+    groups_raw = data_obj.get("groups")
+    if not isinstance(groups_raw, list):
+        return [], description
+
+    groups: list[AgyQuotaGroup] = []
+    for grp in groups_raw:
+        if not isinstance(grp, dict):
+            continue
+        grp_name = str(grp.get("name") or "").strip()
+        if not grp_name:
+            continue
+        grp_desc_raw = grp.get("description")
+        grp_desc = (
+            str(grp_desc_raw) if isinstance(grp_desc_raw, str) and grp_desc_raw.strip() else None
+        )
+        buckets: list[AgyQuotaBucket] = []
+        raw_buckets = grp.get("buckets")
+        if isinstance(raw_buckets, list):
+            for b in raw_buckets:
+                if not isinstance(b, dict):
+                    continue
+                frac_raw = b.get("remaining_fraction", 0.0)
+                frac = float(frac_raw) if isinstance(frac_raw, (int, float)) else 0.0
+                pct = max(0, min(100, round(frac * 100)))
+                reset_raw = b.get("reset_time")
+                b_desc_raw = b.get("description")
+                buckets.append(
+                    AgyQuotaBucket(
+                        id=str(b.get("id") or ""),
+                        name=str(b.get("name") or ""),
+                        window=str(b.get("window") or ""),
+                        remaining_fraction=frac,
+                        remaining_percent=pct,
+                        reset_time=(
+                            str(reset_raw) if isinstance(reset_raw, str) and reset_raw else None
+                        ),
+                        description=(
+                            str(b_desc_raw)
+                            if isinstance(b_desc_raw, str) and b_desc_raw.strip()
+                            else None
+                        ),
+                    )
+                )
+        groups.append(AgyQuotaGroup(name=grp_name, description=grp_desc, buckets=buckets))
+    return groups, description
 
 
 def _coerce_int(value: Any) -> int | None:
@@ -544,6 +744,44 @@ class AgyRunner:
         if not raw:
             return None
         return raw.splitlines()[0].strip()
+
+    def list_models(self) -> list[AgyModelFamily]:
+        """Fetch available model families and effort variants via `agy models`."""
+        resolved = self.resolved_agy_binary()
+        if resolved is None:
+            return []
+        try:
+            proc = subprocess.run(
+                [resolved, "models"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if proc.returncode != 0:
+            return []
+        return parse_agy_models_output(proc.stdout)
+
+    def get_usage(self) -> tuple[list[AgyQuotaGroup], str | None]:
+        """Fetch account quota groups via `agy usage --json`."""
+        resolved = self.resolved_agy_binary()
+        if resolved is None:
+            return [], None
+        try:
+            proc = subprocess.run(
+                [resolved, "usage", "--json"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return [], None
+        if proc.returncode != 0:
+            return [], None
+        return parse_agy_usage_json(proc.stdout)
 
     @staticmethod
     def default_mcp_binary() -> Path:

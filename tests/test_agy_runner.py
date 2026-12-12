@@ -14,6 +14,8 @@ from agy_translate.agy_runner import (
     build_resume_prompt,
     build_translation_prompt,
     classify_failure,
+    parse_agy_models_output,
+    parse_agy_usage_json,
     parse_ndjson_line,
 )
 
@@ -222,3 +224,93 @@ def test_agy_runner_streams_stderr_and_supports_cancellation(tmp_path: Path) -> 
     assert any(
         ev.event_type == "stderr" and "diagnostic warning" in (ev.message or "") for ev in seen
     )
+
+
+def test_parse_agy_models_output_groups_and_sorts_efforts() -> None:
+    raw = (
+        "\r⠋ Fetching available models...\r⠼ Fetching available models...\r"
+        "gemini-4-neon-high             Gemini 4 Neon (High)\n"
+        "gemini-4-neon-xhigh            Gemini 4 Neon (XHigh)\n"
+        "gemini-4-neon-medium           Gemini 4 Neon (Medium)\n"
+        "gemini-4-neon-low              Gemini 4 Neon (Low)\n"
+        "gemini-4-carbon-high           Gemini 4 Carbon (High)\n"
+        "gemini-4-carbon-low            Gemini 4 Carbon (Low)\n"
+        "gemini-pro-orchestrator-neon   Orchestrator (Neon)\n"
+        "claude-opus-5-5-low            Claude Opus 5.5 (Low)\n"
+        "claude-opus-5-5-high           Claude Opus 5.5 (High)\n"
+    )
+    families = parse_agy_models_output(raw)
+    assert [f.id for f in families] == [
+        "gemini-4-neon",
+        "gemini-4-carbon",
+        "gemini-pro-orchestrator-neon",
+        "claude-opus-5-5",
+    ]
+
+    neon = families[0]
+    assert neon.name == "Gemini 4 Neon"
+    assert [e.effort for e in neon.efforts] == ["low", "medium", "high", "xhigh"]
+    assert neon.default_model_id == "gemini-4-neon-medium"
+
+    carbon = families[1]
+    assert [e.effort for e in carbon.efforts] == ["low", "high"]
+    assert carbon.default_model_id == "gemini-4-carbon-high"
+
+    orch = families[2]
+    assert orch.name == "Orchestrator (Neon)"
+    assert orch.efforts == []
+    assert orch.default_model_id == "gemini-pro-orchestrator-neon"
+
+    # Non-TTY piped output uses a single tab between model ID and display name
+    piped_raw = (
+        "gemini-4-neon-high\tGemini 4 Neon (High)\n"
+        "gemini-4-neon-low\tGemini 4 Neon (Low)\n"
+        "gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n"
+    )
+    piped_families = parse_agy_models_output(piped_raw)
+    assert [f.id for f in piped_families] == ["gemini-4-neon", "gemini-pro-orchestrator-neon"]
+    assert [e.effort for e in piped_families[0].efforts] == ["low", "high"]
+
+
+def test_parse_agy_usage_json_parses_groups_and_buckets() -> None:
+    sample = json.dumps(
+        {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "description": "Quota summary",
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "description": "Models within this group: Gemini 4 Neon",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "name": "Weekly Limit Remaining",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.3368,
+                                    "reset_time": "2026-12-17T10:26:32Z",
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "name": "Five Hour Limit Remaining",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.5384,
+                                    "reset_time": "2026-12-12T19:25:19Z",
+                                },
+                            ],
+                        }
+                    ],
+                },
+            },
+        }
+    )
+    groups, desc = parse_agy_usage_json(sample)
+    assert desc == "Quota summary"
+    assert len(groups) == 1
+    assert groups[0].name == "Gemini Models"
+    assert [(b.window, b.remaining_percent) for b in groups[0].buckets] == [
+        ("weekly", 34),
+        ("5h", 54),
+    ]
