@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import secrets
 import shutil
+import sys
 import time
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
@@ -23,6 +25,8 @@ from agy_translate.agy_runner import (
     StreamEvent,
     build_resume_prompt,
     build_translation_prompt,
+    is_frozen_executable,
+    resolve_bundled_path,
 )
 from agy_translate.config import AppConfig
 from agy_translate.mcp_server.tools import TranslationService
@@ -192,6 +196,21 @@ def _clean_opt_str(value: str | None) -> str | None:
     return stripped or None
 
 
+def _resolve_static_dir() -> Path:
+    bundled = resolve_bundled_path("agy_translate/web/static")
+    if bundled is not None and bundled.is_dir():
+        return bundled
+    return Path(__file__).parent / "static"
+
+
+def _detect_platform() -> str:
+    if sys.platform == "darwin":
+        return "macos"
+    if sys.platform == "win32":
+        return "windows"
+    return "linux"
+
+
 def create_app(
     config: AppConfig | None = None,
     runner_factory: Callable[[], RunnerProtocol] | None = None,
@@ -206,7 +225,7 @@ def create_app(
     app = FastAPI(title="agy-translate Web UI", version=__version__)
     app.state.event_bus = bus
     app.state.translation_service = service
-    static_dir = Path(__file__).parent / "static"
+    static_dir = _resolve_static_dir()
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     batch_lock = asyncio.Lock()
 
@@ -653,11 +672,14 @@ def create_app(
             "agy_version": agy_version,
             "mcp_registered": bool(mcp_registered),
             "active_jobs": bus.active_jobs(),
+            "platform": _detect_platform(),
+            "frozen": is_frozen_executable(),
+            "mcp_command": " ".join(AgyRunner.default_mcp_command()),
             "version": __version__,
         }
 
     @app.post("/api/setup/register-mcp")
-    async def register_mcp() -> dict[str, Any]:
+    async def register_mcp(force: bool = False) -> dict[str, Any]:
         runner = make_runner()
         if not runner.is_agy_available():
             raise HTTPException(status_code=400, detail="Official `agy` CLI not found on PATH.")
@@ -665,7 +687,11 @@ def create_app(
         mcp_fn = getattr(runner, "is_mcp_registered", None)
         if not callable(ensure_fn):
             return {"ok": True, "mcp_registered": True}
-        ok = bool(await asyncio.to_thread(ensure_fn))
+        sig = inspect.signature(ensure_fn)
+        if "force" in sig.parameters:
+            ok = bool(await asyncio.to_thread(lambda: ensure_fn(force=force)))
+        else:
+            ok = bool(await asyncio.to_thread(ensure_fn))
         mcp_registered = bool(await asyncio.to_thread(mcp_fn)) if callable(mcp_fn) else ok
         if not ok:
             raise HTTPException(

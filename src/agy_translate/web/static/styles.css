@@ -245,8 +245,91 @@ body::-webkit-scrollbar {
   padding: 12px 16px 24px;
 }
 
-.app-shell.theater-mode .sidebar {
+.app-shell.theater-mode .sidebar,
+.app-shell.theater-mode .setup-wizard {
   display: none;
+}
+
+/* Environment Setup Wizard */
+.setup-wizard {
+  border-color: var(--accent);
+}
+
+.setup-wizard-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.setup-wizard-head h2 {
+  margin: 0 0 2px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.setup-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.setup-step-card {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.setup-step-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.setup-step-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.setup-cmd-box {
+  display: block;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--console-bg);
+  color: var(--console-text);
+  border: 1px solid var(--console-border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.setup-step-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: auto;
+}
+
+@media (max-width: 960px) {
+  .setup-steps-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .app-shell.theater-mode .pdf-pane {

@@ -31,6 +31,8 @@ const state = {
   timerInterval: null,
   pendingDeleteJobId: null,
   lastFocusedBeforeDialog: null,
+  setupWizardDismissed: false,
+  lastHealth: null,
 };
 
 const el = (id) => document.getElementById(id);
@@ -103,10 +105,53 @@ function initTheme() {
 }
 
 /* Health & MCP Setup */
+function installCommandForPlatform(platform) {
+  if (platform === "windows") {
+    return "irm https://antigravity.google/cli/install.ps1 | iex";
+  }
+  return "curl -fsSL https://antigravity.google/cli/install.sh | bash";
+}
+
+function updateSetupWizard(data, { forceShow = false } = {}) {
+  const card = el("setup-wizard-card");
+  if (!card) return;
+  const needsSetup = !data.agy_available || !data.mcp_registered;
+  if (forceShow) {
+    state.setupWizardDismissed = false;
+    card.classList.remove("hidden");
+  } else if (needsSetup && !state.setupWizardDismissed) {
+    card.classList.remove("hidden");
+  } else if (!needsSetup && card.dataset.manualOpen !== "1") {
+    card.classList.add("hidden");
+  }
+
+  el("setup-install-cmd").textContent = installCommandForPlatform(data.platform);
+  if (data.mcp_command) {
+    el("setup-mcp-cmd").textContent = data.mcp_command;
+  }
+
+  const s1 = el("setup-step1-status");
+  s1.textContent = data.agy_available ? t("setupStatusDone") : t("setupStatusRequired");
+  s1.className = `status-pill ${data.agy_available ? "status-COMPLETED" : "status-FAILED"}`;
+
+  const s2 = el("setup-step2-status");
+  s2.textContent = data.agy_available ? t("setupStatusVerify") : t("setupStatusRequired");
+  s2.className = `status-pill ${data.agy_available ? "status-PENDING" : "status-SKIPPED"}`;
+
+  const s3 = el("setup-step3-status");
+  s3.textContent = data.mcp_registered ? t("setupStatusDone") : t("setupStatusRequired");
+  s3.className = `status-pill ${data.mcp_registered ? "status-COMPLETED" : "status-SKIPPED"}`;
+
+  const regStepBtn = el("setup-register-mcp-btn");
+  regStepBtn.disabled = !data.agy_available;
+  regStepBtn.textContent = data.mcp_registered ? t("setupBtnReregister") : t("setupBtnRegister");
+}
+
 async function refreshHealth() {
   try {
     const res = await fetch("/api/health");
     const data = await res.json();
+    state.lastHealth = data;
 
     const agyBadge = el("health-agy-badge");
     const agyText = el("health-agy-text");
@@ -145,17 +190,22 @@ async function refreshHealth() {
     } else {
       activeBadge.classList.add("hidden");
     }
+
+    updateSetupWizard(data);
   } catch {
     el("health-agy-badge").className = "sys-pill error";
     el("health-agy-text").textContent = t("serverOffline");
   }
 }
 
-async function handleRegisterMcp() {
+async function handleRegisterMcp({ force = false } = {}) {
   const btn = el("register-mcp-btn");
+  const wizBtn = el("setup-register-mcp-btn");
   btn.disabled = true;
+  if (wizBtn) wizBtn.disabled = true;
   try {
-    const res = await fetch("/api/setup/register-mcp", { method: "POST" });
+    const endpoint = force ? "/api/setup/register-mcp?force=true" : "/api/setup/register-mcp";
+    const res = await fetch(endpoint, { method: "POST" });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `HTTP ${res.status}`);
@@ -166,6 +216,9 @@ async function handleRegisterMcp() {
     setComposerFeedback(t("fbMcpFailed", { msg: err.message }), "error");
   } finally {
     btn.disabled = false;
+    if (wizBtn && state.lastHealth) {
+      wizBtn.disabled = !state.lastHealth.agy_available;
+    }
   }
 }
 
@@ -1423,7 +1476,36 @@ function setupEventListeners() {
     }
   });
 
-  el("register-mcp-btn").addEventListener("click", handleRegisterMcp);
+  el("register-mcp-btn").addEventListener("click", () => handleRegisterMcp({ force: false }));
+  el("setup-guide-btn").addEventListener("click", () => {
+    const card = el("setup-wizard-card");
+    const opening = card.classList.contains("hidden");
+    if (opening) {
+      card.dataset.manualOpen = "1";
+      card.classList.remove("hidden");
+      if (state.lastHealth) updateSetupWizard(state.lastHealth, { forceShow: true });
+    } else {
+      card.dataset.manualOpen = "0";
+      state.setupWizardDismissed = true;
+      card.classList.add("hidden");
+    }
+  });
+  el("setup-dismiss-btn").addEventListener("click", () => {
+    const card = el("setup-wizard-card");
+    card.dataset.manualOpen = "0";
+    state.setupWizardDismissed = true;
+    card.classList.add("hidden");
+  });
+  el("setup-recheck-btn").addEventListener("click", refreshHealth);
+  el("setup-copy-cmd-btn").addEventListener("click", async () => {
+    const cmd = el("setup-install-cmd").textContent || "";
+    await navigator.clipboard.writeText(cmd);
+    setComposerFeedback(t("setupCopiedCmd"), "ok");
+  });
+  el("setup-register-mcp-btn").addEventListener("click", () => {
+    const isForce = Boolean(state.lastHealth?.mcp_registered);
+    handleRegisterMcp({ force: isForce });
+  });
 
   document.querySelectorAll("[data-source-tab]").forEach((btn) => {
     btn.addEventListener("click", () => setSourceTab(btn.dataset.sourceTab));

@@ -138,6 +138,9 @@ def test_web_api_upload_sse_and_pdf_serving(tmp_config: AppConfig, tmp_path: Pat
         assert health_json["agy_version"] == "1.5.29"
         assert health_json["mcp_registered"] is True
         assert health_json["active_jobs"] == 0
+        assert health_json["platform"] in {"macos", "windows", "linux"}
+        assert health_json["frozen"] is False
+        assert "agy-translate-mcp" in health_json["mcp_command"]
 
         with pdf_path.open("rb") as f:
             upload = client.post(

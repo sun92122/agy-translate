@@ -48,6 +48,8 @@
           <span id="active-jobs-text">0 running</span>
         </span>
 
+        <button id="setup-guide-btn" class="btn btn-xs btn-secondary" type="button" data-i18n="setupBtnGuide">Setup Guide</button>
+
         <select id="ui-lang-select" class="lang-select" data-i18n-aria="langSelectAria" data-i18n-title="langSelectTitle" aria-label="Interface language" title="Select Web UI language">
           <option value="en">English</option>
           <option value="zh-TW">繁體中文</option>
@@ -72,6 +74,56 @@
     </header>
 
     <div class="layout">
+      <!-- Guided Antigravity Setup Wizard (Auto-shown if agy or MCP needs setup) -->
+      <section id="setup-wizard-card" class="panel setup-wizard hidden" aria-label="Antigravity environment setup wizard">
+        <div class="setup-wizard-head">
+          <div>
+            <h2 data-i18n="setupWizardTitle">Antigravity (`agy`) Environment Setup Guide</h2>
+            <p class="panel-hint" data-i18n="setupWizardDesc">Complete these local steps once to connect agy-translate to your official Antigravity CLI.</p>
+          </div>
+          <div class="setup-head-actions">
+            <button type="button" id="setup-recheck-btn" class="btn btn-xs btn-secondary" data-i18n="setupBtnRecheck">Re-check Environment</button>
+            <button type="button" id="setup-dismiss-btn" class="btn btn-xs btn-secondary" data-i18n="setupBtnDismiss">Hide</button>
+          </div>
+        </div>
+
+        <div class="setup-steps-grid">
+          <div class="setup-step-card">
+            <div class="setup-step-top">
+              <strong data-i18n="setupStep1Title">1. Install Official `agy` CLI</strong>
+              <span id="setup-step1-status" class="status-pill status-PENDING">Required</span>
+            </div>
+            <p class="setup-step-desc" data-i18n="setupStep1Desc">Run this command in Terminal / PowerShell, or download from antigravity.google.</p>
+            <code id="setup-install-cmd" class="setup-cmd-box">curl -fsSL https://antigravity.google/cli/install.sh | bash</code>
+            <div class="setup-step-actions">
+              <button type="button" id="setup-copy-cmd-btn" class="btn btn-xs btn-secondary" data-i18n="setupBtnCopyCmd">Copy Command</button>
+              <a class="btn btn-xs btn-secondary" href="https://antigravity.google" target="_blank" rel="noopener noreferrer" data-i18n="setupBtnOpenDocs">antigravity.google</a>
+            </div>
+          </div>
+
+          <div class="setup-step-card">
+            <div class="setup-step-top">
+              <strong data-i18n="setupStep2Title">2. Sign in to Antigravity</strong>
+              <span id="setup-step2-status" class="status-pill status-PENDING">Verify</span>
+            </div>
+            <p class="setup-step-desc" data-i18n="setupStep2Desc">Run `agy` once in your terminal and complete Google sign-in.</p>
+            <code class="setup-cmd-box">agy --version &amp;&amp; agy</code>
+          </div>
+
+          <div class="setup-step-card">
+            <div class="setup-step-top">
+              <strong data-i18n="setupStep3Title">3. Register Local MCP Server</strong>
+              <span id="setup-step3-status" class="status-pill status-PENDING">Required</span>
+            </div>
+            <p class="setup-step-desc" data-i18n="setupStep3Desc">Bind this app's MCP tool endpoint so `agy` can inspect, translate, and render PDFs:</p>
+            <code id="setup-mcp-cmd" class="setup-cmd-box">agy-translate mcp</code>
+            <div class="setup-step-actions">
+              <button type="button" id="setup-register-mcp-btn" class="btn btn-xs btn-primary" data-i18n="setupBtnRegister">Register MCP Now</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- Sidebar: Task Composer & Filterable Recent Jobs -->
       <aside class="sidebar" id="sidebar">
         <section class="panel composer-panel" aria-label="New Translation Job">
