@@ -5,17 +5,74 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "版本號（例如 1.0.0 或 v1.0.0）"
+        required: true
+        type: string
+      create_release:
+        description: "同時建立 GitHub Release 與版本 Tag"
+        required: false
+        type: boolean
+        default: true
+      prerelease:
+        description: "標記為 Pre-release（測試版）"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      bare_version: ${{ steps.meta.outputs.bare_version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - name: Resolve and validate release version
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+
+          event = os.environ["EVENT_NAME"]
+          if event == "workflow_dispatch":
+              raw = os.environ["INPUT_VERSION"].strip()
+              bare = raw.lstrip("vV")
+              if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?", bare):
+                  print(f"::error::Invalid version '{raw}'. Expected e.g. 1.0.0 or v1.0.0", file=sys.stderr)
+                  sys.exit(1)
+              tag = f"v{bare}"
+              pre = "true" if os.environ.get("INPUT_PRERELEASE", "").lower() == "true" else "false"
+          else:
+              tag = os.environ["REF_NAME"].strip()
+              bare = tag.lstrip("vV")
+              pre = "true" if "-" in bare else "false"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"tag_name={tag}\n")
+              fh.write(f"bare_version={bare}\n")
+              fh.write(f"is_prerelease={pre}\n")
+          print(f"Prepared release: tag={tag}, bare_version={bare}, prerelease={pre}")
+          PY
+
   build:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-latest
             platform_id: macos-arm64
             archive_name: agy-translate-macos-arm64.zip
           - os: windows-latest
@@ -42,6 +99,27 @@ jobs:
       - name: Install project and build dependencies
         run: uv sync --group build
 
+      - name: Stamp release version
+        shell: bash
+        env:
+          BARE_VERSION: ${{ needs.prepare.outputs.bare_version }}
+        run: |
+          uv run --no-sync python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          init_path = Path("src/agy_translate/__init__.py")
+          content = init_path.read_text(encoding="utf-8")
+          ver = os.environ["BARE_VERSION"]
+          updated = re.sub(
+              r'__version__\s*=\s*"[^"]+"',
+              f'__version__ = "{ver}"',
+              content,
+          )
+          init_path.write_text(updated, encoding="utf-8")
+          PY
+
       - name: Build single-file executable with PyInstaller
         run: uv run pyinstaller --clean --noconfirm packaging/agy_translate.spec
 
@@ -50,8 +128,10 @@ jobs:
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
             ./dist/agy-translate.exe --help >/dev/null
+            ./dist/agy-translate.exe --version
           else
             ./dist/agy-translate --help >/dev/null
+            ./dist/agy-translate --version
           fi
 
       - name: Package release asset
@@ -90,8 +170,8 @@ jobs:
           path: release-assets/*
 
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, build]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release)
     runs-on: ubuntu-latest
     steps:
       - name: Download all built artifacts
@@ -137,6 +217,10 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          name: agy-translate ${{ needs.prepare.outputs.tag_name }}
+          prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
           files: artifacts/*
           body_path: release_notes.md
           generate_release_notes: true
