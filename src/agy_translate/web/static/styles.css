@@ -246,8 +246,125 @@ body::-webkit-scrollbar {
 }
 
 .app-shell.theater-mode .sidebar,
-.app-shell.theater-mode .setup-wizard {
+.app-shell.theater-mode .setup-wizard,
+.app-shell.theater-mode .quota-panel {
   display: none;
+}
+
+.sys-pill.clickable {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.sys-pill.clickable:hover {
+  filter: brightness(0.95);
+}
+
+/* Quota Panel */
+.quota-panel {
+  border-color: var(--border);
+}
+
+.quota-groups-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.quota-group-card {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quota-group-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.quota-group-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.quota-bucket-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quota-bucket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.quota-bar-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.quota-bar-fill {
+  height: 100%;
+  background: var(--success);
+  transition: width 0.25s ease;
+}
+
+.quota-bar-fill.warn {
+  background: var(--warning);
+}
+
+.quota-bar-fill.danger {
+  background: var(--danger);
+}
+
+.quota-bucket-reset {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Two-Tier Model Selector Helpers */
+.label-with-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.icon-btn-tiny {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-muted);
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.icon-btn-tiny:hover {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+.resolved-model-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
 }
 
 /* Environment Setup Wizard */

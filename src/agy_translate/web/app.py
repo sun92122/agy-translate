@@ -21,7 +21,9 @@ from fastapi.staticfiles import StaticFiles
 
 from agy_translate import __version__
 from agy_translate.agy_runner import (
+    AgyQuotaGroup,
     AgyRunner,
+    AgyRuntimeInfo,
     StreamEvent,
     build_resume_prompt,
     build_translation_prompt,
@@ -228,6 +230,8 @@ def create_app(
     static_dir = _resolve_static_dir()
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     batch_lock = asyncio.Lock()
+    agy_info_lock = asyncio.Lock()
+    agy_info_cache: dict[str, Any] = {"expires_at": 0.0, "payload": None}
 
     async def _run_job_background(
         job_id: str,
@@ -698,6 +702,64 @@ def create_app(
                 status_code=500, detail="Failed to register `agy-translate` MCP server."
             )
         return {"ok": True, "mcp_registered": mcp_registered}
+
+    @app.get("/api/agy/info")
+    async def agy_info(refresh: bool = False) -> dict[str, Any]:
+        now = time.monotonic()
+        cached_payload = agy_info_cache.get("payload")
+        if (
+            not refresh
+            and isinstance(cached_payload, dict)
+            and float(agy_info_cache.get("expires_at", 0.0)) > now
+        ):
+            return cached_payload
+
+        async with agy_info_lock:
+            now = time.monotonic()
+            cached_payload = agy_info_cache.get("payload")
+            if (
+                not refresh
+                and isinstance(cached_payload, dict)
+                and float(agy_info_cache.get("expires_at", 0.0)) > now
+            ):
+                return cached_payload
+
+            runner = make_runner()
+            agy_available = runner.is_agy_available()
+            if not agy_available:
+                info = AgyRuntimeInfo(agy_available=False)
+                return info.model_dump(mode="json")
+
+            version_fn = getattr(runner, "get_agy_version", None)
+            models_fn = getattr(runner, "list_models", None)
+            usage_fn = getattr(runner, "get_usage", None)
+
+            async def _get_version() -> str | None:
+                return await asyncio.to_thread(version_fn) if callable(version_fn) else None
+
+            async def _get_models() -> list[Any]:
+                return await asyncio.to_thread(models_fn) if callable(models_fn) else []
+
+            async def _get_usage() -> tuple[list[AgyQuotaGroup], str | None]:
+                if callable(usage_fn):
+                    return await asyncio.to_thread(usage_fn)
+                return [], None
+
+            agy_version, models, usage_tuple = await asyncio.gather(
+                _get_version(), _get_models(), _get_usage()
+            )
+            quota_groups, quota_desc = usage_tuple
+            info = AgyRuntimeInfo(
+                agy_available=True,
+                agy_version=agy_version,
+                models=models,
+                quota_groups=quota_groups,
+                quota_description=quota_desc,
+            )
+            payload = info.model_dump(mode="json")
+            agy_info_cache["payload"] = payload
+            agy_info_cache["expires_at"] = time.monotonic() + 60.0
+            return payload
 
     @app.get("/api/jobs")
     async def list_jobs() -> list[JobDetailResponse]:

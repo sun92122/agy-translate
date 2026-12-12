@@ -9,7 +9,14 @@ from pathlib import Path
 import httpx
 from fastapi.testclient import TestClient
 
-from agy_translate.agy_runner import AgyRunResult, StreamEvent
+from agy_translate.agy_runner import (
+    AgyModelEffortOption,
+    AgyModelFamily,
+    AgyQuotaBucket,
+    AgyQuotaGroup,
+    AgyRunResult,
+    StreamEvent,
+)
 from agy_translate.config import AppConfig
 from agy_translate.mcp_server.tools import TranslationService
 from agy_translate.models import ChunkTranslationItem
@@ -31,6 +38,40 @@ class FakeWebRunner:
 
     def is_mcp_registered(self) -> bool:
         return True
+
+    def list_models(self) -> list[AgyModelFamily]:
+        return [
+            AgyModelFamily(
+                id="gemini-4-neon",
+                name="Gemini 4 Neon",
+                default_model_id="gemini-4-neon-medium",
+                efforts=[
+                    AgyModelEffortOption(effort="low", label="Low", model_id="gemini-4-neon-low"),
+                    AgyModelEffortOption(
+                        effort="medium", label="Medium", model_id="gemini-4-neon-medium"
+                    ),
+                ],
+            )
+        ]
+
+    def get_usage(self) -> tuple[list[AgyQuotaGroup], str | None]:
+        return (
+            [
+                AgyQuotaGroup(
+                    name="Gemini Models",
+                    buckets=[
+                        AgyQuotaBucket(
+                            id="gemini-5h",
+                            name="Five Hour Limit Remaining",
+                            window="5h",
+                            remaining_fraction=0.54,
+                            remaining_percent=54,
+                        )
+                    ],
+                )
+            ],
+            "Quota summary",
+        )
 
     async def run_async(
         self,
@@ -141,6 +182,17 @@ def test_web_api_upload_sse_and_pdf_serving(tmp_config: AppConfig, tmp_path: Pat
         assert health_json["platform"] in {"macos", "windows", "linux"}
         assert health_json["frozen"] is False
         assert "agy-translate-mcp" in health_json["mcp_command"]
+
+        info_res = client.get("/api/agy/info")
+        assert info_res.status_code == 200
+        info_json = info_res.json()
+        assert info_json["agy_available"] is True
+        assert info_json["models"][0]["id"] == "gemini-4-neon"
+        assert info_json["quota_groups"][0]["buckets"][0]["remaining_percent"] == 54
+
+        info_refresh = client.get("/api/agy/info?refresh=true")
+        assert info_refresh.status_code == 200
+        assert info_refresh.json()["quota_description"] == "Quota summary"
 
         with pdf_path.open("rb") as f:
             upload = client.post(

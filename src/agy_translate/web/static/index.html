@@ -48,6 +48,11 @@
           <span id="active-jobs-text">0 running</span>
         </span>
 
+        <button id="quota-pill-btn" class="sys-pill muted clickable hidden" type="button" aria-expanded="false">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="quota-pill-text" data-i18n="quotaPillLoading">Quota: ...</span>
+        </button>
+
         <button id="setup-guide-btn" class="btn btn-xs btn-secondary" type="button" data-i18n="setupBtnGuide">Setup Guide</button>
 
         <select id="ui-lang-select" class="lang-select" data-i18n-aria="langSelectAria" data-i18n-title="langSelectTitle" aria-label="Interface language" title="Select Web UI language">
@@ -74,6 +79,21 @@
     </header>
 
     <div class="layout">
+      <!-- Quota & Runtime Panel (Toggled from topbar pill) -->
+      <section id="quota-panel-card" class="panel quota-panel hidden" aria-label="Antigravity account quota">
+        <div class="setup-wizard-head">
+          <div>
+            <h2 data-i18n="quotaPanelTitle">Antigravity Account Quota &amp; Models</h2>
+            <p id="quota-panel-desc" class="panel-hint"></p>
+          </div>
+          <div class="setup-head-actions">
+            <button type="button" id="quota-refresh-btn" class="btn btn-xs btn-secondary" data-i18n="quotaRefreshBtn">Refresh</button>
+            <button type="button" id="quota-close-btn" class="btn btn-xs btn-secondary" data-i18n="quotaCloseBtn">Close</button>
+          </div>
+        </div>
+        <div id="quota-groups-grid" class="quota-groups-grid"></div>
+      </section>
+
       <!-- Guided Antigravity Setup Wizard (Auto-shown if agy or MCP needs setup) -->
       <section id="setup-wizard-card" class="panel setup-wizard hidden" aria-label="Antigravity environment setup wizard">
         <div class="setup-wizard-head">
@@ -235,34 +255,38 @@
               <div class="advanced-body">
                 <div class="field-grid">
                   <div class="field-group">
-                    <label for="model-input" data-i18n="modelLabel">Model Override</label>
-                    <input
-                      type="text"
-                      id="model-input"
-                      name="model"
-                      list="model-presets"
-                      data-i18n-placeholder="modelPlaceholder"
-                      placeholder="agy default"
-                      autocomplete="off"
-                    />
-                    <datalist id="model-presets">
-                      <option value="gemini-2.5-pro"></option>
-                      <option value="gemini-2.5-flash"></option>
-                      <option value="gemini-3-pro"></option>
-                      <option value="gemini-3-flash"></option>
-                      <option value="claude-sonnet-4-5"></option>
-                    </datalist>
+                    <div class="label-with-action">
+                      <label for="model-family-select" data-i18n="modelFamilyLabel">Model</label>
+                      <button
+                        type="button"
+                        id="refresh-models-btn"
+                        class="icon-btn-tiny"
+                        data-i18n-title="refreshModelsTitle"
+                        data-i18n-aria="refreshModelsTitle"
+                        title="Refresh model list & quota from agy"
+                        aria-label="Refresh model list & quota from agy"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                          <polyline points="21 3 21 9 15 9" />
+                        </svg>
+                      </button>
+                    </div>
+                    <select id="model-family-select" name="model_family">
+                      <option value="" data-i18n="modelDefaultOption">agy Default</option>
+                    </select>
                   </div>
 
                   <div class="field-group">
-                    <label for="effort-select" data-i18n="effortLabel">Reasoning Effort</label>
-                    <select id="effort-select" name="effort">
+                    <label for="model-effort-select" data-i18n="effortTierLabel">Reasoning Effort</label>
+                    <select id="model-effort-select" name="model_effort">
                       <option value="" data-i18n="effortDefault">Default</option>
-                      <option value="low" data-i18n="effortLow">Low</option>
-                      <option value="medium" data-i18n="effortMedium">Medium</option>
-                      <option value="high" data-i18n="effortHigh">High</option>
                     </select>
                   </div>
+                </div>
+                <div class="resolved-model-row">
+                  <span class="panel-hint" data-i18n="resolvedModelLabel">CLI target:</span>
+                  <code id="resolved-model-preview" class="mono-tag">agy default</code>
                 </div>
 
                 <div class="field-group">

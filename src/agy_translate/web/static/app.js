@@ -33,6 +33,7 @@ const state = {
   lastFocusedBeforeDialog: null,
   setupWizardDismissed: false,
   lastHealth: null,
+  agyInfo: null,
 };
 
 const el = (id) => document.getElementById(id);
@@ -286,6 +287,218 @@ function addFilesToQueue(fileList) {
   setComposerFeedback(t("fbFilesQueued", { count: state.selectedFiles.length }), "ok");
 }
 
+function getSelectedModelAndEffort() {
+  const familySelect = el("model-family-select");
+  const effortSelect = el("model-effort-select");
+  const familyId = familySelect ? familySelect.value.trim() : "";
+  const effortOrModel = effortSelect ? effortSelect.value.trim() : "";
+  if (!familyId) {
+    return { model: "", effort: effortOrModel };
+  }
+  return { model: effortOrModel || familyId, effort: "" };
+}
+
+function formatResetTime(isoStr) {
+  if (!isoStr) return "";
+  const dt = new Date(isoStr);
+  if (Number.isNaN(dt.getTime())) return isoStr;
+  return dt.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function updateResolvedModelPreview() {
+  const preview = el("resolved-model-preview");
+  if (!preview) return;
+  const { model, effort } = getSelectedModelAndEffort();
+  if (model) {
+    preview.textContent = `--model ${model}`;
+  } else if (effort) {
+    preview.textContent = `${t("modelDefaultOption")} · --effort ${effort}`;
+  } else {
+    preview.textContent = t("modelDefaultOption");
+  }
+}
+
+function syncEffortDropdownForFamily({ keepSelectedModel = "" } = {}) {
+  const familySelect = el("model-family-select");
+  const effortSelect = el("model-effort-select");
+  if (!familySelect || !effortSelect) return;
+
+  const selectedFamilyId = familySelect.value;
+  const models = Array.isArray(state.agyInfo?.models) ? state.agyInfo.models : [];
+  const family = models.find((m) => m.id === selectedFamilyId) || null;
+
+  effortSelect.innerHTML = "";
+  if (!selectedFamilyId || !family) {
+    effortSelect.disabled = false;
+    const defaults = [
+      { value: "", label: t("effortDefault") },
+      { value: "none", label: t("effortNone") },
+      { value: "low", label: t("effortLow") },
+      { value: "medium", label: t("effortMedium") },
+      { value: "high", label: t("effortHigh") },
+      { value: "xhigh", label: t("effortXHigh") },
+      { value: "max", label: t("effortMax") },
+    ];
+    defaults.forEach((opt) => {
+      const option = document.createElement("option");
+      option.value = opt.value;
+      option.textContent = opt.label;
+      effortSelect.appendChild(option);
+    });
+  } else if (Array.isArray(family.efforts) && family.efforts.length > 0) {
+    effortSelect.disabled = false;
+    family.efforts.forEach((eff) => {
+      const option = document.createElement("option");
+      option.value = eff.model_id;
+      option.textContent = eff.label;
+      effortSelect.appendChild(option);
+    });
+    const preferred =
+      keepSelectedModel && family.efforts.some((e) => e.model_id === keepSelectedModel)
+        ? keepSelectedModel
+        : family.default_model_id;
+    effortSelect.value = preferred;
+  } else {
+    const option = document.createElement("option");
+    option.value = family.default_model_id;
+    option.textContent = t("effortFixedOption");
+    effortSelect.appendChild(option);
+    effortSelect.disabled = true;
+  }
+
+  updateResolvedModelPreview();
+}
+
+function renderModelFamilyDropdown() {
+  const familySelect = el("model-family-select");
+  if (!familySelect) return;
+
+  const prevFamily = familySelect.value;
+  const prevModelOrEffort = el("model-effort-select")?.value || "";
+  const models = Array.isArray(state.agyInfo?.models) ? state.agyInfo.models : [];
+
+  familySelect.innerHTML = "";
+  const defaultOpt = document.createElement("option");
+  defaultOpt.value = "";
+  defaultOpt.textContent = t("modelDefaultOption");
+  familySelect.appendChild(defaultOpt);
+
+  models.forEach((fam) => {
+    const opt = document.createElement("option");
+    opt.value = fam.id;
+    opt.textContent = fam.name;
+    familySelect.appendChild(opt);
+  });
+
+  if (prevFamily && models.some((m) => m.id === prevFamily)) {
+    familySelect.value = prevFamily;
+  }
+  syncEffortDropdownForFamily({ keepSelectedModel: prevModelOrEffort });
+}
+
+function renderQuotaDisplay() {
+  const pill = el("quota-pill-btn");
+  const pillText = el("quota-pill-text");
+  const groupsGrid = el("quota-groups-grid");
+  const descEl = el("quota-panel-desc");
+  const info = state.agyInfo;
+
+  if (!info || !info.agy_available) {
+    pill.classList.add("hidden");
+    return;
+  }
+
+  const groups = Array.isArray(info.quota_groups) ? info.quota_groups : [];
+  if (groups.length === 0) {
+    pill.classList.add("hidden");
+    groupsGrid.innerHTML = `<span class="panel-hint">${escapeHtml(t("quotaEmpty"))}</span>`;
+    return;
+  }
+
+  pill.classList.remove("hidden");
+  const primaryGroup = groups[0];
+  const fiveH = primaryGroup.buckets.find((b) => b.window === "5h");
+  const weekly = primaryGroup.buckets.find((b) => b.window === "weekly");
+  const parts = [];
+  if (fiveH) parts.push(`5h ${fiveH.remaining_percent}%`);
+  if (weekly) parts.push(`Wk ${weekly.remaining_percent}%`);
+  const minPct = Math.min(
+    fiveH ? fiveH.remaining_percent : 100,
+    weekly ? weekly.remaining_percent : 100
+  );
+  pill.className = `sys-pill clickable ${
+    minPct >= 50 ? "ok" : minPct >= 20 ? "warn" : "error"
+  }`;
+  pillText.textContent = t("quotaPillLabel", { summary: parts.join(" · ") || "OK" });
+
+  descEl.textContent = info.quota_description || "";
+  groupsGrid.innerHTML = "";
+  groups.forEach((grp) => {
+    const card = document.createElement("div");
+    card.className = "quota-group-card";
+    const bucketsHtml = (grp.buckets || [])
+      .map((b) => {
+        const label =
+          b.window === "5h"
+            ? t("quotaWindow5h")
+            : b.window === "weekly"
+              ? t("quotaWindowWeekly")
+              : b.name;
+        const barCls =
+          b.remaining_percent >= 50 ? "" : b.remaining_percent >= 20 ? "warn" : "danger";
+        const resetFormatted = b.reset_time ? formatResetTime(b.reset_time) : "";
+        const resetText = resetFormatted ? t("quotaResetAt", { time: resetFormatted }) : "";
+        return `
+          <div class="quota-bucket-row">
+            <div class="quota-bucket-head">
+              <span>${escapeHtml(label)}</span>
+              <span class="tabular">${b.remaining_percent}%</span>
+            </div>
+            <div class="quota-bar-track">
+              <div class="quota-bar-fill ${barCls}" style="width:${b.remaining_percent}%"></div>
+            </div>
+            ${resetText ? `<span class="quota-bucket-reset">${escapeHtml(resetText)}</span>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+
+    card.innerHTML = `
+      <div>
+        <div class="quota-group-title">${escapeHtml(grp.name)}</div>
+        ${grp.description ? `<div class="quota-group-desc">${escapeHtml(grp.description)}</div>` : ""}
+      </div>
+      ${bucketsHtml}
+    `;
+    groupsGrid.appendChild(card);
+  });
+}
+
+async function fetchAgyInfo({ refresh = false } = {}) {
+  const btn = el("refresh-models-btn");
+  const quotaBtn = el("quota-refresh-btn");
+  if (btn) btn.disabled = true;
+  if (quotaBtn) quotaBtn.disabled = true;
+  try {
+    const url = refresh ? "/api/agy/info?refresh=true" : "/api/agy/info";
+    const res = await fetch(url);
+    if (!res.ok) return;
+    state.agyInfo = await res.json();
+    renderQuotaDisplay();
+    renderModelFamilyDropdown();
+  } catch {
+    // non-fatal
+  } finally {
+    if (btn) btn.disabled = false;
+    if (quotaBtn) quotaBtn.disabled = false;
+  }
+}
+
 function appendCommonFormFields(fd, { autoStart }) {
   fd.append("target_lang", el("target-lang").value);
   fd.append("output_mode", el("output-mode").value);
@@ -297,9 +510,8 @@ function appendCommonFormFields(fd, { autoStart }) {
 
   const pages = el("pages-input").value.trim();
   if (pages) fd.append("pages", pages);
-  const model = el("model-input").value.trim();
+  const { model, effort } = getSelectedModelAndEffort();
   if (model) fd.append("model", model);
-  const effort = el("effort-select").value.trim();
   if (effort) fd.append("effort", effort);
 }
 
@@ -1466,6 +1678,8 @@ function setupEventListeners() {
   el("ui-lang-select").addEventListener("change", (e) => {
     setLocale(e.target.value, { persist: true });
     refreshHealth();
+    renderQuotaDisplay();
+    renderModelFamilyDropdown();
     renderJobsList();
     if (state.currentDetail) {
       renderJobDetail(state.currentDetail);
@@ -1475,6 +1689,20 @@ function setupEventListeners() {
         : t("btnTheater");
     }
   });
+
+  el("quota-pill-btn").addEventListener("click", () => {
+    const panel = el("quota-panel-card");
+    const open = panel.classList.toggle("hidden");
+    el("quota-pill-btn").setAttribute("aria-expanded", open ? "false" : "true");
+  });
+  el("quota-close-btn").addEventListener("click", () => {
+    el("quota-panel-card").classList.add("hidden");
+    el("quota-pill-btn").setAttribute("aria-expanded", "false");
+  });
+  el("quota-refresh-btn").addEventListener("click", () => fetchAgyInfo({ refresh: true }));
+  el("refresh-models-btn").addEventListener("click", () => fetchAgyInfo({ refresh: true }));
+  el("model-family-select").addEventListener("change", () => syncEffortDropdownForFamily());
+  el("model-effort-select").addEventListener("change", updateResolvedModelPreview);
 
   el("register-mcp-btn").addEventListener("click", () => handleRegisterMcp({ force: false }));
   el("setup-guide-btn").addEventListener("click", () => {
@@ -1569,8 +1797,7 @@ function setupEventListeners() {
   el("resume-btn").addEventListener("click", async () => {
     if (!state.currentJobId) return;
     const fd = new FormData();
-    const m = el("model-input").value.trim();
-    const ef = el("effort-select").value.trim();
+    const { model: m, effort: ef } = getSelectedModelAndEffort();
     if (m) fd.append("model", m);
     if (ef) fd.append("effort", ef);
     await fetch(`/api/jobs/${state.currentJobId}/resume`, { method: "POST", body: fd });
@@ -1730,7 +1957,9 @@ function setupEventListeners() {
 
   initTheme();
   setupEventListeners();
+  renderModelFamilyDropdown();
   await Promise.all([refreshHealth(), loadJobs()]);
+  fetchAgyInfo();
   if (state.jobs.length > 0 && !state.currentJobId) {
     await selectJob(state.jobs[0].job.job_id);
   }
